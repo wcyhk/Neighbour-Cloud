@@ -1,17 +1,27 @@
-# 目前雲端版本
+# 目前部署版本
 
-- [平台入口](https://neighbour-yuenhk-live.onrender.com/)；GitHub Pages維持自動轉入。
-- Render Free／Singapore／1實例；autoDeploy=no。
-- runtime：`0b6ca0ba3ba4dcb15295816b9527d29082ba3e21`；維護閘門：`palm-correction-20261109-barrier45`。
-- deploy：`dep-dbojsbdg1s2s73fe71g0`；實際ready：2026-11-09T03:34:35.479048307Z。
-- [掌心朝向修正](palm-correction-2026-11-09.md)。
+此頁只列目前版本。過往部署及測試細節見 [歷史紀錄](../HISTORY.md)。
 
-初音招呼時由前臂及手腕共同轉向，手肘稍放低，讓掌心離開頭髮與長袖邊緣；並分別處理VRM 0與VRM 1的正面座標；左右手仍輪流抬起與放低，關懷時擺動較柔和。點頭、側頭、視線、嘴形及待機互動維持，隱藏頁面或減少動態時還原原作者姿勢。
+- 正式入口：[鄰伴智慧社區平台](https://neighbour-yuenhk-live.onrender.com/)（短網址入口：`https://wcy.hk/neighbour/`）
+- 公開原始碼庫：[wcyhk/Neighbour-Cloud](https://github.com/wcyhk/Neighbour-Cloud)
+- 最近程式部署：2026-12-10，`ca31c95680f6471023272f4578219ad3cef10f95`（`whisper-mic-fix-20261210-barrier48`，Deploy `dep-dcd2qj29lscs73drel7g`，實例 `srv-dbii3qijnfac73cgabd0-vtxpm`）
+- 最近功能更新：
+  - 公開 GitHub 原始碼庫（`wcyhk/Neighbour-Cloud`）與 `https://wcy.hk/neighbour/` 入口跳轉；
+  - 自然情境動作與掌心朝向校準（`barrier46`）；
+  - 修復桌面（`1280×800`）、窄屏 LED（`256×768`）及手機（`390×844`）提示欄與輸入框垂直裁切（`barrier47`，`frontend127` 970 項資產）；
+  - 預設關閉自動開咪（`cloud_presentation` `revision 27`、`microphone_enabled: false`，頁面預設顯示「開始語音傾談」）、前端語音能量閘門與後端 Whisper 提示詞／幻覺變體過濾（`barrier47–48`）。
+- 主機：Render Free、Singapore、單實例（`autoDeploy: no`）；資料：Turso Free。
+- 本次說明文件更新不觸發 Render 重新部署，亦不更改任何線上運行程式或設定。
 
-三款已收錄初音的真實骨架回歸先以本人確認的手背姿勢校正法線正反、固定拒絕舊版，再通過修正；完整原生渲染器以實際手指位置和鏡頭方向量度掌心，123個抬手樣本最低面向視線內積0.920，並有92個實際放低樣本。frontend125三檢／84原生檔逐位還原，863後端／149Node／36廣東話題庫及故障／手機五守門同source通過，HTTPS137個資源逐位核對。實LED觀看距離及動作觀感仍由本人驗收。
+## 已核對甚麼？
 
-模型原檔、原選角、LED字體、316模型／20來源／408圖庫資源、全部原資料／短號／MB842、歷史quota與暫停／封鎖／冷卻、原帳本key／716purge收據／CURRENT復原及90日managed備份規則保留。舊程序實退、唯一新inert程序超過90秒、只讀保全後只新增一筆技術批准；無ENV／key、重匯、清理或重設用量。退休服務仍暫停，native fence維持cloud。
+- 完整 5 項隔離驗收門檻通過：885 項後端 pytest、154 項 Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與 36 題廣東話離線 Promptfoo 評估；`source_unchanged_during_checks: true`。
+- 線上正式 HTTPS 入口與資產逐位元組核對通過；未授權存取維持 `401`。
+- Turso 12 項非設定業務／控制／記憶（含 `MB842`）／模型／刪除帳本雜湊前後完全一致，歷史用量配額沒有減少，`cloud_presentation` 僅更新 `microphone_enabled: false`。
+- 桌面（`1280×800`）、窄屏 LED（`256×768`）與手機（`390×844`）三尺寸唯讀實拍確認提示欄與輸入框零裁切、預設顯示「開始語音傾談」及零靜音幻覺訊息。
 
-Gemma＋Microsoft語音F0及已批准免費Whisper／Tavily不變。本次沒有加卡、升級、購買、正式provider呼叫、真人收音／攝影／播音或EP／S1操作。
+## 驗收與限制
 
-本次首次部署在Render埠掃描階段逾時，程序實際已綁定10000；沿用相同程式、設定及資料庫受控重試後通過。首次回退的其中一個舊實例缺少優雅退出日誌，另以實際SIGTERM、超過官方最大關閉時間後的正式暫停事件及CLI零實例核對終止，沒有補造Finished日誌；第二次交接的舊實例則有實際退出日誌。未改連接埠、金鑰或用量，只新增一次barrier45技術批准。
+- 用戶已確認廣東話對話、收音及朗讀、同一個案補充、查詢職員跟進、三分鐘交接，以及 Notebook 關機後手機使用，並告知 S1 系統端連接步驟無須重複進行。
+- 實體 LED 面板實際亮度與閱讀距離、真人收音／播音與手機工作提示（Staff Push）實際送達，以及實地場地辨識／自主行車仍需按現場計劃驗收。
+- 完整技術證據保存在本機私有執行目錄，沒有上載居民資料或憑證。部署與復原仍須先確定唯一正式寫入者停止，不以滾動部署代替核實；開發者參閱 [雲端部署文件](../deploy/cloud/README.zh-Hant.md)。
