@@ -20,6 +20,25 @@ export function voiceWav(samples: Float32Array): Blob {
   return new Blob([bytes], { type: 'audio/wav' })
 }
 
+export function hasVoiceEnergy(samples: Float32Array): boolean {
+  if (!samples.length)
+    return false
+  let sum = 0
+  for (let i = 0; i < samples.length; i++)
+    sum += samples[i]
+  const mean = sum / samples.length
+  let sumSq = 0
+  let peak = 0
+  for (let i = 0; i < samples.length; i++) {
+    const centered = Math.abs(samples[i] - mean)
+    sumSq += centered * centered
+    if (centered > peak)
+      peak = centered
+  }
+  const rms = Math.sqrt(sumSq / samples.length)
+  return rms >= 0.004 && peak >= 0.015
+}
+
 export class VoiceTurn {
   private epoch = 0
   private active = false
@@ -70,6 +89,8 @@ export class VoiceTurn {
       console.warn('[voice-turn] Invalid or excessive queued audio; turn discarded without retry')
       return
     }
+    if (!hasVoiceEnergy(samples))
+      return
     if (!this.endedAt)
       this.endedAt = Date.now()
     const epoch = this.epoch

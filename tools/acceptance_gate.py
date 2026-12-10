@@ -29,7 +29,8 @@ TESTS = ['test_community_operations.py', 'test_cloud_http_app.py', 'test_cloud_s
          'test_reviewed_model_api.py', 'test_reviewed_model_imports.py',
          'test_original_libraries.py', 'test_reviewed_vrm_prepare.py', 'test_reviewed_import_preparation.py',
          'test_cloud_gallery_budget.py', 'test_cloud_motion_wiring.py',
-         'test_cloud_free_skeletal.py', 'test_cloud_free_skeletal_wiring.py', 'test_acceptance_fingerprint.py']
+         'test_cloud_free_skeletal.py', 'test_cloud_free_skeletal_wiring.py', 'test_acceptance_fingerprint.py',
+         'test_cloud_airi_runtime.py', 'test_cloud_transcription.py']
 
 
 def fingerprint(root):
@@ -61,7 +62,7 @@ def main():
                 ['node', '--test', 'tests/resident-pcm.test.cjs', 'tests/resident-avatar-audio.test.cjs', 'tests/resident-gestures.test.cjs', 'tests/resident-context-motion.test.cjs', 'tests/resident-continuous-welcome.test.cjs', 'tests/resident-natural-motion.test.cjs', 'tests/resident-motion-director.test.cjs', 'tests/resident-motion-director.test.cjs', 'tests/resident-palm-facing.test.cjs', 'tests/resident-led.test.cjs', 'tests/resident-responsive.test.cjs', 'tests/gallery-fit.test.cjs', 'tests/resident-camera.test.cjs', 'tests/resident-dwell.test.cjs', 'tests/resident-tracking-pipeline.test.cjs', 'tests/resident-default-interaction.test.cjs', 'tests/staff-pwa.test.cjs',
                  'tests/cloud-transport.test.cjs', 'tests/admin-request.test.cjs', 'tests/workbench-live.test.cjs', 'tests/model-dedup.test.cjs',
                  'tests/cloud-privacy.test.cjs', 'tests/kiosk.test.cjs', 'tests/patrol-planner-review.test.cjs',
-                 'tests/free_skeletal.test.mjs', 'tests/community-state.test.cjs', 'tests/test_community_systems_visual.mjs', 'tests/test_community_products.mjs']]
+                 'tests/free_skeletal.test.mjs', 'tests/community-state.test.cjs', 'tests/test_community_systems_visual.mjs', 'tests/test_community_products.mjs', 'tests/resident-voice-turn.test.cjs']]
     commands[0][0] = sys.executable
     if args.network_faults:
         commands.append([sys.executable, 'tools/toxiproxy_acceptance.py', '--output', str(output / 'network.json')])

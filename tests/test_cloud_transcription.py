@@ -156,3 +156,30 @@ def test_different_identity_or_resident_session_does_not_receive_previous_cached
     assert response.status_code == 200 and response.json()['text'] == text[0]
     assert api.client.post(PATH, headers=api.resident, json=body(session='f')).status_code == 200
     assert len(requests) == 3
+
+
+def test_whisper_hallucinations_and_high_no_speech_segments_return_empty(recognizer):
+    api, _, _, _ = recognizer
+    payloads = [
+        {'success': True, 'result': {'text': '按摩。先著作用繁體中文。'}},
+        {'success': True, 'result': {'text': '多謝觀看。'}},
+        {'success': True, 'result': {'text': '按摩。', 'segments': [{'no_speech_prob': 0.92, 'avg_logprob': -1.4}]}},
+        {'success': True, 'result': {'text': '屋苑附近有冇按摩店？', 'segments': [{'no_speech_prob': 0.05, 'avg_logprob': -0.2}]}},
+    ]
+
+    def respond(request):
+        return httpx.Response(200, json=payloads.pop(0))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    old_client = api.app.app.state.resident_transcription.client_override
+    api.app.app.state.resident_transcription.client_override = client
+    try:
+        for idx in ('1', '2', '3'):
+            res = api.client.post(PATH, headers=api.resident, json=body(identifier=idx))
+            assert res.status_code == 200 and res.json()['text'] == ''
+        real = api.client.post(PATH, headers=api.resident, json=body(identifier='4'))
+        assert real.status_code == 200 and real.json()['text'] == '屋苑附近有冇按摩店？'
+    finally:
+        api.app.app.state.resident_transcription.client_override = old_client
+        import asyncio
+        asyncio.run(client.aclose())

@@ -34,6 +34,33 @@ MODEL = '@cf/openai/whisper-large-v3-turbo'
 MAX_AUDIO = 44 + 45 * 32000
 MAX_BASE64 = 4 * math.ceil(MAX_AUDIO / 3)
 DEADLINE = 15
+_PROMPT_LEAKAGE = ('使用繁體中文', '作用繁體中文', '按原話轉錄', '不要翻譯或補充')
+_SILENCE_HALLUCINATIONS = frozenset({
+    '多謝觀看', '感謝觀看', '謝謝觀看', '謝謝收看', '多謝收看',
+    '感謝收看', '訂閱頻道', '字幕由', '明鏡與點點欄目',
+})
+
+
+def filter_transcription(text: str, result: dict | None = None) -> str:
+    """Drop Whisper silence hallucinations and prompt-leakage phrases."""
+    cleaned = text.strip()
+    if not cleaned:
+        return ''
+    segments = result.get('segments') if isinstance(result, dict) else None
+    if isinstance(segments, list) and segments:
+        dict_segments = [seg for seg in segments if isinstance(seg, dict)]
+        if dict_segments and all(
+            seg.get('no_speech_prob', 0) >= 0.8
+            or (seg.get('no_speech_prob', 0) >= 0.6 and seg.get('avg_logprob', 0) <= -1.0)
+            for seg in dict_segments
+        ):
+            return ''
+    if any(phrase in cleaned for phrase in _PROMPT_LEAKAGE):
+        return ''
+    core = re.sub(r'[\s\W_]+', '', cleaned)
+    if not core or core in _SILENCE_HALLUCINATIONS:
+        return ''
+    return cleaned
 
 
 class CloudTranscriptionBodyLimit(EventBodyLimitMiddleware):
@@ -182,7 +209,7 @@ class Transcription:
                     if (not isinstance(text, str) or len(text) > 4000 or '\x00' in text
                             or any(0xD800 <= ord(char) <= 0xDFFF for char in text)):
                         raise ValueError('invalid_transcription')
-                    return {'text': text.strip(), 'engine': 'cloudflare-whisper-free', 'model': MODEL}
+                    return {'text': filter_transcription(text, result), 'engine': 'cloudflare-whisper-free', 'model': MODEL}
         except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, AttributeError):
             if status in (402, 429):
                 await run_in_threadpool(write_control, root, 'cloudflare-gemma-cooldown.json', {

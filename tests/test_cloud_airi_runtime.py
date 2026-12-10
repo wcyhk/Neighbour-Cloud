@@ -13,6 +13,7 @@ def test_native_airi_defaults_match_working_cloud_and_reject_paid_or_secret_rout
     value = AiriRuntime().model_dump()
     assert value['speech']['voice_id'] == 'zh-HK-HiuMaanNeural'
     assert value['speech']['rate'] == 1 and value['hearing']['auto_send'] is True
+    assert value['hearing']['microphone_enabled'] is False
     assert value['memory'] == {'long_term_enabled': True, 'idle_seconds': 180,
                                'context_messages': 60, 'context_characters': 16000}
     for bad in ({'consciousness': {'provider': 'paid'}}, {'speech': {'voice_id': 'other'}},

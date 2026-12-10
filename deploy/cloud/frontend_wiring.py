@@ -282,7 +282,7 @@ def cloud_input_recovery(source):
 })"""
     new = """const inputRecovery = new InputRecovery()
 const inputRecovering = ref(false)
-const inputStatus = ref('starting')
+const inputStatus = ref(enabled.value ? 'starting' : 'paused')
 watch(enabled, value => {
   inputStatus.value = value ? 'starting' : 'paused'
 }, { flush: 'sync' })
@@ -300,6 +300,12 @@ watch(vadFrames, () => {
 function resumeMicrophone() {
   if (!enabled.value) {
     enabled.value = true
+    void resumeVAD()
+    if (!stream.value || !stream.value.getAudioTracks().some(track => track.readyState === 'live')) {
+      void settingsAudioDeviceStore.startStream().catch(() => {
+        enabled.value = false
+      })
+    }
     return
   }
   // This synchronous call preserves the resident's click activation when a
@@ -373,6 +379,16 @@ onUnmounted(() => {
         raise ValueError('cloud_input_recovery_anchor_requires_review')
     normal = normal.replace(anchor, "import { InputRecovery } from '../modules/resident-recovery.js'\n" + anchor, 1)
     normal = normal.replace(old, new, 1)
+    reset_anchor = 'function resetResidentInput() {'
+    reset_enable = '  enabled.value = true\n}'
+    if reset_anchor in normal:
+        if normal.count(reset_enable) != 1:
+            raise ValueError('cloud_input_reset_anchor_requires_review')
+        normal = normal.replace(
+            reset_enable,
+            "  enabled.value = Reflect.get(globalThis, '__NEIGHBOUR_PRESENTATION__')?.airi?.runtime?.hearing?.microphone_enabled === true\n}",
+            1,
+        )
     capture = 'inferenceError: vadInferenceError } = useVAD'
     if normal.count(capture) != 1:
         raise ValueError('cloud_input_progress_anchor_requires_review')
@@ -414,7 +430,7 @@ def cloud_vad_store(source):
 def cloud_audio_device(source):
     """Each cloud frame owns its mic switch; staff/teardown cannot mute peers."""
     old = "const audioInputEnabled = useLocalStorageManualReset<boolean>('settings/audio/input/enabled', false)"
-    new = "const audioInputEnabled = refManualReset<boolean>(new URLSearchParams(location.search).get('settings') !== '1' && Reflect.get(globalThis, '__NEIGHBOUR_PRESENTATION__')?.airi?.runtime?.hearing?.microphone_enabled !== false)"
+    new = "const audioInputEnabled = refManualReset<boolean>(new URLSearchParams(location.search).get('settings') !== '1' && Reflect.get(globalThis, '__NEIGHBOUR_PRESENTATION__')?.airi?.runtime?.hearing?.microphone_enabled === true)"
     if new in source:
         return source
     if source.count(old) != 1:

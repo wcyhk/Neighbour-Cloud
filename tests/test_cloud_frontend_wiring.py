@@ -3,6 +3,7 @@ import pytest
 from deploy.cloud.frontend_wiring import (
     cloud_audio_default,
     cloud_audio_device,
+    cloud_input_recovery,
     cloud_main,
     resident_page,
 )
@@ -42,7 +43,29 @@ def test_cloud_mic_enable_is_local_to_one_frame_not_shared_with_staff_or_next_ta
     value = cloud_audio_device(source)
     assert 'useLocalStorage' not in value
     assert 'refManualReset<boolean>' in value and "get('settings') !== '1'" in value
+    assert 'microphone_enabled === true' in value
     assert cloud_audio_device(value) == value
+
+
+def test_cloud_input_recovery_starts_paused_when_mic_disabled_and_starts_stream_on_click():
+    source = """import { VoiceTurn } from '../modules/voice-turn'
+const { inferenceError: vadInferenceError } = useVAD()
+function resetResidentInput() {
+  voiceTurn.reset()
+  enabled.value = true
+}
+watch(vadInferenceError, (error) => {
+  if (error)
+    console.error('Voice activity detection failed:', error)
+})
+<ResidentServicePanel :voice-unavailable="!!vadInferenceError || !!hearingPipeline.error" @microphone="enabled = !enabled" />
+"""
+    value = cloud_input_recovery(source)
+    assert "ref(enabled.value ? 'starting' : 'paused')" in value
+    assert 'settingsAudioDeviceStore.startStream()' in value
+    assert 'microphone_enabled === true' in value
+    reset_block = value[value.index('function resetResidentInput()'):value.index('}', value.index('function resetResidentInput()'))]
+    assert 'enabled.value = true' not in reset_block
 
 
 def test_cloud_main_keeps_settings_routes_in_staff_memory_history_only():

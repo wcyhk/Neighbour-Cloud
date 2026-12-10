@@ -13,7 +13,7 @@ import { createResidentApi } from './resident-api.js'
 export const runtimeDefaults = {
   consciousness: { provider: 'cloudflare-workers-ai', model: 'gemma-4-26b-a4b-it' },
   speech: { provider: 'microsoft-speech', model: 'azure-hiumaan-f0', voice_id: 'zh-HK-HiuMaanNeural', rate: 1, pitch: 0, volume: 0 },
-  hearing: { provider: 'openai-compatible-audio-transcription', model: '@cf/openai/whisper-large-v3-turbo', microphone_enabled: true, auto_send: true },
+  hearing: { provider: 'openai-compatible-audio-transcription', model: '@cf/openai/whisper-large-v3-turbo', microphone_enabled: false, auto_send: true },
   web_search: { enabled: true },
   memory: { long_term_enabled: true, idle_seconds: 180, context_messages: 60, context_characters: 16000 },
 }

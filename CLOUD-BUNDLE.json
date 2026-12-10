@@ -156,13 +156,13 @@
     },
     {
       "path": "airi_overlay/cloud-airi-runtime.ts",
-      "bytes": 8151,
-      "sha256": "b2f28e8c43b6c9d3519f307af46fe83db756cb8911ee3c0a3d959c326a252c31"
+      "bytes": 8152,
+      "sha256": "922794d4e5a03b909dbcf7f6014d42660f527c6941c1c017363432a6f5e92fad"
     },
     {
       "path": "airi_overlay/cloud-app.vue",
-      "bytes": 6358,
-      "sha256": "e112c10860e14c653114fcfc6ab1755764c0d2e59863d8a0de658de51158d491"
+      "bytes": 6454,
+      "sha256": "dc0a0e2db6880d1c6c9a537e21ee02d20ed9a005479286c3aaeacc849ab6b50e"
     },
     {
       "path": "airi_overlay/cloud-frame.js",
@@ -476,8 +476,8 @@
     },
     {
       "path": "airi_overlay/resident-panel.css",
-      "bytes": 17660,
-      "sha256": "0d4608ec0c652c11ca78c4ea94a1c6707bef4c7b1449dab89d2d0fe8703bd194"
+      "bytes": 18252,
+      "sha256": "31813bcef423b15507ed1104fe9729fd0dd586e2f4c02e680db43603ba3ba0bc"
     },
     {
       "path": "airi_overlay/resident-pcm.js",
@@ -536,8 +536,8 @@
     },
     {
       "path": "airi_overlay/voice-turn.ts",
-      "bytes": 4290,
-      "sha256": "9935ef97a37cb95e27bf78ba9ceb88427ce057c063d6e6dbe71748770412f8eb"
+      "bytes": 4856,
+      "sha256": "3a3116b2ef331aec9381c0a9c6745e38f00bf7a28ada2fa8d90899c3fa3fea38"
     },
     {
       "path": "contracts/command.schema.json",
@@ -551,8 +551,8 @@
     },
     {
       "path": "deploy/cloud/README.zh-Hant.md",
-      "bytes": 74273,
-      "sha256": "1765272218e732094faa9ad2af033eb34b9166fe2bae7e8b887880282a80589f"
+      "bytes": 74263,
+      "sha256": "0460c119106333ad101f1dde2c4be007fd11aec57ecc65dfac1ebf8d519de71e"
     },
     {
       "path": "deploy/cloud/REPAIR-2026-10-31.zh-Hant.md",
@@ -571,8 +571,8 @@
     },
     {
       "path": "deploy/cloud/airi_runtime.py",
-      "bytes": 2996,
-      "sha256": "458cf6b57dd798f43df8412d09080dddedae0e1f131a322d98263dd5f1297b1f"
+      "bytes": 2997,
+      "sha256": "3eca261da4f3921af3a8e710100a11427d26f6a97efb454115beca43a0f136f5"
     },
     {
       "path": "deploy/cloud/avatar_api.py",
@@ -646,8 +646,8 @@
     },
     {
       "path": "deploy/cloud/frontend_wiring.py",
-      "bytes": 37534,
-      "sha256": "2990aa40715df8befe2528e9bf7639148f8aa3127f16d128f60b933b0458bd6d"
+      "bytes": 38283,
+      "sha256": "12a0584f127cb3f63ad0d5b32bb5f12d66795fef0855ce63c09eeb4fcf3ef414"
     },
     {
       "path": "deploy/cloud/gallery_curated.py",
@@ -847,7 +847,7 @@
     {
       "path": "deploy/cloud/rollout.py",
       "bytes": 9190,
-      "sha256": "36940cae805ef6ceb46d7ecd5c77e2f404fe0ec0000821c0eee648f9a6607daf"
+      "sha256": "75b4617f1adacaf36ceb23a93d80469b521a2c3b95ab01217223ce155317647d"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",
@@ -906,8 +906,8 @@
     },
     {
       "path": "deploy/cloud/transcription_api.py",
-      "bytes": 10249,
-      "sha256": "fb3e3051db4a394242ea15f571d2066c14d15911417595912d4fffa4b68025c6"
+      "bytes": 11444,
+      "sha256": "47d2806fa6bf30e03ab897a9525d4400b17af07689ebc48481aa7df3d8ba8b69"
     },
     {
       "path": "deploy/cloud/usage_restore.py",
@@ -2066,8 +2066,8 @@
     },
     {
       "path": "tools/acceptance_gate.py",
-      "bytes": 6902,
-      "sha256": "82193e96d19426d1b1ccb4815a0946ca2b6a18a88e1836a69671d46d796258d9"
+      "bytes": 7011,
+      "sha256": "79a0084086231e4cf368bb9b61c52d2435a15bf99444fe595d60dbc1f76b0295"
     },
     {
       "path": "tools/check_release_gate.py",

@@ -72,7 +72,8 @@ onMounted(async () => {
     return
   // Initialize alongside the child's shared request, before network waits.
   // A live stream already belongs to this frame and must not be reopened.
-  const audioStartup = audio.stream?.getAudioTracks().some(track => track.readyState === 'live') ? undefined : audio.initialize()
+  const autoStartMic = publishedRuntime().hearing.microphone_enabled === true
+  const audioStartup = !autoStartMic || audio.stream?.getAudioTracks().some(track => track.readyState === 'live') ? undefined : audio.initialize()
   try {
   const transport = Reflect.get(globalThis, '__NEIGHBOUR_CLOUD_TRANSPORT__')
   const response = await transport.fetch('/api/v1/resident/readiness', { signal: AbortSignal.timeout(12000) })

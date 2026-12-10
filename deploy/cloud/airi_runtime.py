@@ -25,7 +25,7 @@ class Speech(StrictSettings):
 class Hearing(StrictSettings):
     provider: Literal['openai-compatible-audio-transcription'] = 'openai-compatible-audio-transcription'
     model: Literal['@cf/openai/whisper-large-v3-turbo'] = '@cf/openai/whisper-large-v3-turbo'
-    microphone_enabled: bool = True
+    microphone_enabled: bool = False
     auto_send: bool = True
 
 
