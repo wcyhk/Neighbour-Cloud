@@ -846,8 +846,8 @@
     },
     {
       "path": "deploy/cloud/rollout.py",
-      "bytes": 9190,
-      "sha256": "75b4617f1adacaf36ceb23a93d80469b521a2c3b95ab01217223ce155317647d"
+      "bytes": 9191,
+      "sha256": "96a764d16dee6e9fdce093e557816c63e9736c81f1fd56285feb1780ba68003a"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",
@@ -906,8 +906,8 @@
     },
     {
       "path": "deploy/cloud/transcription_api.py",
-      "bytes": 11444,
-      "sha256": "47d2806fa6bf30e03ab897a9525d4400b17af07689ebc48481aa7df3d8ba8b69"
+      "bytes": 11558,
+      "sha256": "4fa270c84050cfec1932efd088ba942a8119e973c53978d5122b6beab99d6078"
     },
     {
       "path": "deploy/cloud/usage_restore.py",

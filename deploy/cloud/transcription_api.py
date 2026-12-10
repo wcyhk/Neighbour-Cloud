@@ -34,8 +34,14 @@ MODEL = '@cf/openai/whisper-large-v3-turbo'
 MAX_AUDIO = 44 + 45 * 32000
 MAX_BASE64 = 4 * math.ceil(MAX_AUDIO / 3)
 DEADLINE = 15
-_PROMPT_LEAKAGE = ('使用繁體中文', '作用繁體中文', '按原話轉錄', '不要翻譯或補充')
+_PROMPT_LEAKAGE_RE = re.compile(
+    r'(?:使|作|就)用繁[體体城成]中文'
+    r'|繁[城成]中文'
+    r'|按原話轉錄|不要翻譯或補充'
+    r'|^[按安][摩磨][。！!？?.\s]*(?:.*中文[。！!？?.\s]*)?$'
+)
 _SILENCE_HALLUCINATIONS = frozenset({
+    '按摩', '你好請問有咩可以幫到你',
     '多謝觀看', '感謝觀看', '謝謝觀看', '謝謝收看', '多謝收看',
     '感謝收看', '訂閱頻道', '字幕由', '明鏡與點點欄目',
 })
@@ -55,7 +61,7 @@ def filter_transcription(text: str, result: dict | None = None) -> str:
             for seg in dict_segments
         ):
             return ''
-    if any(phrase in cleaned for phrase in _PROMPT_LEAKAGE):
+    if _PROMPT_LEAKAGE_RE.search(cleaned):
         return ''
     core = re.sub(r'[\s\W_]+', '', cleaned)
     if not core or core in _SILENCE_HALLUCINATIONS:
@@ -189,7 +195,7 @@ class Transcription:
                     f'https://api.cloudflare.com/client/v4/accounts/{info["account_id"]}/ai/run/{MODEL}',
                     headers={'Authorization': 'Bearer ' + secret}, timeout=DEADLINE,
                     json={'audio': base64.b64encode(raw).decode('ascii'), 'task': 'transcribe', 'language': 'yue',
-                          'initial_prompt': '香港廣東話，使用繁體中文。按原話轉錄，不要翻譯或補充。',
+                          'initial_prompt': '你好，請問有咩可以幫到你？',
                           'condition_on_previous_text': False}) as response:
                     status = response.status_code
                     if status != 200:

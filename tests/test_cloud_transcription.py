@@ -162,23 +162,32 @@ def test_whisper_hallucinations_and_high_no_speech_segments_return_empty(recogni
     api, _, _, _ = recognizer
     payloads = [
         {'success': True, 'result': {'text': '按摩。先著作用繁體中文。'}},
+        {'success': True, 'result': {'text': '按摩。空期後就用繁城中文。'}},
+        {'success': True, 'result': {'text': '按摩。'}},
         {'success': True, 'result': {'text': '多謝觀看。'}},
+        {'success': True, 'result': {'text': '你好，請問有咩可以幫到你？'}},
         {'success': True, 'result': {'text': '按摩。', 'segments': [{'no_speech_prob': 0.92, 'avg_logprob': -1.4}]}},
         {'success': True, 'result': {'text': '屋苑附近有冇按摩店？', 'segments': [{'no_speech_prob': 0.05, 'avg_logprob': -0.2}]}},
+        {'success': True, 'result': {'text': '我想搵人幫手預約按摩', 'segments': [{'no_speech_prob': 0.05, 'avg_logprob': -0.2}]}},
     ]
 
     def respond(request):
+        data = json.loads(request.content)
+        prompt = data.get('initial_prompt', '')
+        assert '使用繁體中文' not in prompt and '按原話轉錄' not in prompt
         return httpx.Response(200, json=payloads.pop(0))
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     old_client = api.app.app.state.resident_transcription.client_override
     api.app.app.state.resident_transcription.client_override = client
     try:
-        for idx in ('1', '2', '3'):
+        for idx in ('1', '2', '3', '4', '5', '6'):
             res = api.client.post(PATH, headers=api.resident, json=body(identifier=idx))
             assert res.status_code == 200 and res.json()['text'] == ''
-        real = api.client.post(PATH, headers=api.resident, json=body(identifier='4'))
-        assert real.status_code == 200 and real.json()['text'] == '屋苑附近有冇按摩店？'
+        real1 = api.client.post(PATH, headers=api.resident, json=body(identifier='a'))
+        assert real1.status_code == 200 and real1.json()['text'] == '屋苑附近有冇按摩店？'
+        real2 = api.client.post(PATH, headers=api.resident, json=body(identifier='b'))
+        assert real2.status_code == 200 and real2.json()['text'] == '我想搵人幫手預約按摩'
     finally:
         api.app.app.state.resident_transcription.client_override = old_client
         import asyncio
