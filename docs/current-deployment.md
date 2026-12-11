@@ -19,7 +19,7 @@
 
 ## 已核對甚麼？
 
-- 完整 5 項隔離驗收門檻通過：888 項後端 pytest、156 項 Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與 36 題廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 53 項 `ep_runtime.console_tests` 單元測試通過。
+- 完整 5 項隔離驗收門檻通過：889 項後端 pytest、156 項 Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與 36 題廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 53 項 `ep_runtime.console_tests` 單元測試通過。
 - 線上正式 HTTPS 入口與 32 項核心／入口／機械人控制資產（含 `frontend129` 入口資產、已開放 `#directApBox` / `#connectDirectAp` 之 `/cloud/robots`、`/assets/onnx-3.8.1/` `'wasm-unsafe-eval'` CSP 與 `max-age=3600` 快取，以及 `/cloud/robot-assets/START-ROBOT-*.cmd` 下載）逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
 - 實測線上廣東話 TTS（Azure 曉曼 F0 `HTTP 200` 25 段 `87,360` bytes PCM + `done: true`）與 ASR（Cloudflare Whisper `HTTP 200`）正常運作。
 - Turso 全 13 項雜湊（含 `cloud_presentation` `revision 27`、`microphone_enabled: false` 與 `MB842_count: 1`）審批前後完全一致，歷史用量配額沒有減少。
