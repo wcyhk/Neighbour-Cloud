@@ -169,6 +169,7 @@ def test_whisper_hallucinations_and_high_no_speech_segments_return_empty(recogni
         {'success': True, 'result': {'text': '按摩。', 'segments': [{'no_speech_prob': 0.92, 'avg_logprob': -1.4}]}},
         {'success': True, 'result': {'text': '屋苑附近有冇按摩店？', 'segments': [{'no_speech_prob': 0.05, 'avg_logprob': -0.2}]}},
         {'success': True, 'result': {'text': '我想搵人幫手預約按摩', 'segments': [{'no_speech_prob': 0.05, 'avg_logprob': -0.2}]}},
+        {'success': True, 'result': {'text': '你好呀', 'segments': [{'no_speech_prob': 0.65, 'avg_logprob': -1.05}]}},
     ]
 
     def respond(request):
@@ -188,6 +189,8 @@ def test_whisper_hallucinations_and_high_no_speech_segments_return_empty(recogni
         assert real1.status_code == 200 and real1.json()['text'] == '屋苑附近有冇按摩店？'
         real2 = api.client.post(PATH, headers=api.resident, json=body(identifier='b'))
         assert real2.status_code == 200 and real2.json()['text'] == '我想搵人幫手預約按摩'
+        short_yue = api.client.post(PATH, headers=api.resident, json=body(identifier='c'))
+        assert short_yue.status_code == 200 and short_yue.json()['text'] == '你好呀'
     finally:
         api.app.app.state.resident_transcription.client_override = old_client
         import asyncio

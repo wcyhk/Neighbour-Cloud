@@ -56,8 +56,8 @@ def filter_transcription(text: str, result: dict | None = None) -> str:
     if isinstance(segments, list) and segments:
         dict_segments = [seg for seg in segments if isinstance(seg, dict)]
         if dict_segments and all(
-            seg.get('no_speech_prob', 0) >= 0.8
-            or (seg.get('no_speech_prob', 0) >= 0.6 and seg.get('avg_logprob', 0) <= -1.0)
+            seg.get('no_speech_prob', 0) >= 0.85
+            or (seg.get('no_speech_prob', 0) >= 0.72 and seg.get('avg_logprob', 0) <= -1.2)
             for seg in dict_segments
         ):
             return ''

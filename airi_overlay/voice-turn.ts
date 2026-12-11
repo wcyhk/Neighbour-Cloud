@@ -36,7 +36,7 @@ export function hasVoiceEnergy(samples: Float32Array): boolean {
       peak = centered
   }
   const rms = Math.sqrt(sumSq / samples.length)
-  return rms >= 0.004 && peak >= 0.015
+  return rms >= 0.0025 && peak >= 0.010
 }
 
 export class VoiceTurn {

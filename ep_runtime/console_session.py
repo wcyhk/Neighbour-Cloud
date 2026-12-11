@@ -113,6 +113,7 @@ class EpSession:
         self.infrared_warning = InfraredWarning()
         self.patrol_context = PatrolContext(self)
         self.version = self.sn = self.ip = ''
+        self.conn_type = 'sta'
         self.progress = progress or (lambda stage: None)
         self.connection_stage = 'idle'
         self.last_connection_error = None
@@ -223,7 +224,7 @@ class EpSession:
         control = self.control.status() if self.control else None
         return {'connection': 'connected' if self.robot else 'not_connected', 'warning': self.manual_warning.snapshot(),
                 'context_capture_busy': self.patrol_context.busy, 'context_capture_state': self.patrol_context.job.get('state'),
-                'ip': self.ip, 'firmware': self.version, 'sn': self.sn,
+                'ip': self.ip, 'conn_type': self.conn_type, 'firmware': self.version, 'sn': self.sn,
                 'pairing': self.pair_state, 'detected_ip': self.detected_ip,
                 'qr_expires_in_seconds': max(0, int(self.pair_expires - time.monotonic())),
                 'control': control, 'video_enabled': self.video_enabled, 'audio_enabled': False,
@@ -554,11 +555,13 @@ class EpSession:
         return {'svg_base64': self.qr_image, 'expires_in_seconds': None,
                 'ssid': self.qr_ssid, 'pairing': self.pair_state, 'revision': self.qr_revision}
 
-    def connect(self, ip, confirmed, expected_sn=None):
+    def connect(self, ip, confirmed, expected_sn=None, conn_type='sta'):
         if confirmed is not True:
             raise ControlError('請先確認現場及人工停機準備。', 403)
         if self.robot:
             raise ControlError('EP 已連線；不會重複初始化。')
+        if conn_type not in ('sta', 'ap'):
+            raise ControlError('不支援的 EP 連線模式。', 422)
         try:
             address = ipaddress.IPv4Address(ip)
             if not (address.is_private and not address.is_loopback and not address.is_unspecified
@@ -566,6 +569,8 @@ class EpSession:
                 raise ValueError()
         except ValueError:
             raise ControlError('請輸入同一路由器內的 EP IPv4 位址。', 422) from None
+        if conn_type == 'ap' and str(address) != '192.168.2.1':
+            raise ControlError('直連模式只支援 EP 預設位址 192.168.2.1。', 422)
         candidate = None
         self.last_connection_error = None
         try:
@@ -574,7 +579,12 @@ class EpSession:
             import ifaddr
             from robomaster import config
             self.stage('select_interface')
-            config.LOCAL_IP_STR = local_ep_ip(address, ifaddr.get_adapters())
+            try:
+                config.LOCAL_IP_STR = local_ep_ip(address, ifaddr.get_adapters())
+            except ControlError:
+                if conn_type == 'ap':
+                    raise ControlError('本機未連上 EP 直連 Wi-Fi（192.168.2.x）；請先將 EP 撥至直連模式並由筆電 Wi-Fi 連上機體熱點。', 409) from None
+                raise
             config.ROBOT_IP_STR = str(address)
             if self.sdk_port is not None:
                 config.ROBOT_SDK_PORT_MIN = config.ROBOT_SDK_PORT_MAX = self.sdk_port
@@ -608,7 +618,7 @@ class EpSession:
                 return connection
             candidate._wait_for_connection = require_target_connection
             self.stage('sdk_initialize')
-            if candidate.initialize(conn_type='sta', proto_type='udp') is not True:
+            if candidate.initialize(conn_type=conn_type, proto_type='udp') is not True:
                 raise RuntimeError('connection_failed')
             self.stage('read_firmware')
             version = candidate.get_version()
@@ -624,6 +634,7 @@ class EpSession:
             # explicit "prepare controls" action, never firmware/SN verification.
             self.robot = candidate
             self.ip, self.version, self.sn = str(address), version[:128], sn[:64]
+            self.conn_type = conn_type
             self.chassis_status = None
             self.chassis_status_at = 0
             # Failure leaves control unavailable; connection status can still be read.
@@ -731,6 +742,7 @@ class EpSession:
                 stop_failed = True
             self.robot = None
         self.ip = self.version = self.sn = ''
+        self.conn_type = 'sta'
         self.chassis_status = None
         self.chassis_status_at = 0
         self.drive_mode = None
@@ -867,7 +879,7 @@ class EpSession:
                 self.cancel_pairing()
                 return self.status()
             if operation == 'connect':
-                return self.connect(payload['ip'], payload.get('confirmed'), payload.get('expected_sn'))
+                return self.connect(payload['ip'], payload.get('confirmed'), payload.get('expected_sn'), payload.get('conn_type', 'sta'))
             if operation == 'disconnect':
                 return self.disconnect()
             if operation == 'prepare-control':

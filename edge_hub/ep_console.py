@@ -469,6 +469,14 @@ def ep_console_router(broker, authorize, static_root):
         check(request, x_operator_key)
         return invoke('connect', data.model_dump())
 
+    @router.post('/api/v1/robot/ep/direct-ap')
+    def direct_ap(request: Request, x_operator_key: str | None = Header(default=None)):
+        check(request, x_operator_key)
+        try:
+            return JSONResponse(broker.connect_direct_ap(), headers={'Cache-Control': 'no-store'})
+        except ControlError as error:
+            raise HTTPException(error.status, error.reason) from None
+
     @router.post('/api/v1/robot/ep/command')
     def command(data: RobotCommand, request: Request, x_operator_key: str | None = Header(default=None)):
         check(request, x_operator_key)

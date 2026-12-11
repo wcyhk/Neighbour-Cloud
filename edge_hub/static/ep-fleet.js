@@ -20,6 +20,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
   let pressedKey = ''
   let listSignature = ''
   let qrBusy = false
+  let directBusy = false
   let qrRevision = ''
   let qrSyncBusy = false
   let authRefresh = null
@@ -52,7 +53,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
       throw new Error('機體識別不符。')
     const prefix = deviceId ? `devices/${deviceId}${action ? '/' : ''}` : ''
     const abort = new AbortController()
-    const timeout = setTimeout(() => abort.abort(), ['connect', 'video-start', 'prepare-control', 'gimbal-follow'].includes(action) ? 22000 : 6000)
+    const timeout = setTimeout(() => abort.abort(), ['connect', 'direct-ap', 'video-start', 'prepare-control', 'gimbal-follow'].includes(action) ? 22000 : 6000)
     try {
       const response = await fetch(`/api/v1/robot/ep/${prefix}${action}`, { method, headers: { 'X-Operator-Key': node('epKey').value, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: abort.signal, keepalive, cache: 'no-store', credentials: 'omit', redirect: 'error' })
       const result = await response.json()
@@ -282,6 +283,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
       node('fleetLayout').classList.toggle('has-control-fault', controlFault)
       node('makeQr').disabled = result.safety_hold === true || qrBusy
       node('manualWifiQr').disabled = result.safety_hold === true
+      node('connectDirectAp').disabled = result.safety_hold === true || directBusy
       node('addEp').disabled = result.safety_hold === true
       node('monitorEp').disabled = result.safety_hold === true
       node('addEp').hidden = controlFault
@@ -700,6 +702,24 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
   node('manualWifiForm').addEventListener('submit', (event) => {
     event.preventDefault()
     void makeQr({ ssid: node('wifiSsid').value, password: node('wifiPassword').value })
+  })
+  node('connectDirectAp').addEventListener('click', async () => {
+    if (directBusy || controlFault)
+      return
+    directBusy = true
+    node('connectDirectAp').disabled = true
+    node('pairStatus').textContent = '正在透過筆電直連 EP（192.168.2.1）…'
+    try {
+      await api('direct-ap', {}, 'POST', false)
+      await poll()
+      showList()
+      node('pairStatus').textContent = '已透過直連模式連上 EP；請點選「開啟遙控」查看畫面。'
+    }
+    catch (error) { node('pairStatus').textContent = error.message }
+    finally {
+      directBusy = false
+      node('connectDirectAp').disabled = controlFault
+    }
   })
   node('zoomQr').addEventListener('click', () => node('qrDialog').showModal())
   node('closeQr').addEventListener('click', () => node('qrDialog').close())

@@ -105,3 +105,43 @@ def test_platform_gateway_requires_valid_staff_and_keeps_local_capability_privat
     for bad in ('https://evil.invalid','https://*.onrender.com',origin+'/path'):
         with pytest.raises(ValueError):
             create_gateway(proof,[domain],hardware_only=True,cloud_origin=bad,cloud_authorization=True)
+
+
+def test_hardware_agent_direct_ap_connects_explicitly_without_persisting_known_ep(tmp_path):
+    from edge_hub.ep_fleet import EpFleetBroker
+    runtime = tmp_path / '.runtime'
+    runtime.mkdir()
+    (runtime / 'cloud-primary.json').write_text(json.dumps({
+        'format': 'neighbour-cloud-primary-v1', 'phase': 'cloud',
+        'origin': 'https://neighbour-yuenhk-live.onrender.com', 'release_id': 'a' * 32}))
+    calls = []
+
+    class FakeBroker(EpBroker):
+        def __init__(self, root, device_id=None, sdk_port=None):
+            super().__init__(root, device_id, sdk_port)
+            self.state = {'connection': 'not_connected', 'control': None}
+
+        def request(self, operation, payload=None):
+            calls.append((operation, payload))
+            if operation == 'connect':
+                self.state = {'connection': 'connected', 'ip': payload['ip'],
+                              'conn_type': payload.get('conn_type', 'sta'),
+                              'sn': 'SYNTHETIC-DIRECT-AP', 'control': None}
+            return dict(self.state)
+
+    fleet = EpFleetBroker(tmp_path, FakeBroker)
+    primary = FakeBroker(tmp_path)
+    fleet.request = primary.request
+    agent = create_agent(tmp_path, broker=fleet)
+    with TestClient(agent, base_url='http://127.0.0.1:8000', client=('127.0.0.1', 50000)) as client:
+        page = client.get('/robots')
+        assert page.status_code == 200 and 'id="connectDirectAp"' in page.text
+        assert '<details id="directApBox" class="pair-options">' in page.text
+        assert client.post('/api/v1/robot/ep/direct-ap').status_code == 403
+        reply = client.post('/api/v1/robot/ep/direct-ap', headers={'X-Operator-Key': LOCAL_OPERATOR_TOKEN})
+        assert reply.status_code == 200 and reply.json()['connection'] == 'connected'
+        assert calls[-1] == ('connect', {'ip': '192.168.2.1', 'confirmed': True, 'conn_type': 'ap'})
+        assert not fleet.registry_path.exists()
+        assert client.get('/api/v1/robot/ep/fleet', headers={'X-Operator-Key': LOCAL_OPERATOR_TOKEN}).json()['devices'][0]['conn_type'] == 'ap'
+        (runtime / 'ep-safety-hold.json').write_text('{}')
+        assert client.post('/api/v1/robot/ep/direct-ap', headers={'X-Operator-Key': LOCAL_OPERATOR_TOKEN}).status_code == 423

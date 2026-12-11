@@ -12,6 +12,7 @@ def robot_assets():
     page = re.sub(r'<script\b[^>]*>[\s\S]*?</script>', '', page)
     page = page.replace('__SERVICE_SHELL__', '').replace('__LOCAL_OPERATOR_TOKEN__', 'cloud-managed-control-session')
     page = page.replace('data-ep-ui="fleet"', 'data-ep-ui="fleet" data-hardware-only="true"')
+    page = page.replace('<details id="directApBox"', '<details id="directApBox" hidden')
     page = page.replace('href="/assets/ep-', 'href="/cloud/robot-assets/ep-')
     page = page.replace('</body>', '<script type="module" src="/cloud/robot-entry.js"></script></body>')
     responses = {'/cloud/robots': (page.encode(), 'text/html')}

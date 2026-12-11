@@ -13,6 +13,7 @@ from edge_hub.robot_control import ControlError
 
 class EpFleetBroker(EpBroker):
     MAX_DEVICES = 8
+    DIRECT_AP_IP = '192.168.2.1'
 
     def __init__(self, root, broker_factory=EpBroker, registry_path=None):
         super().__init__(root)
@@ -128,6 +129,8 @@ class EpFleetBroker(EpBroker):
             self.registry_notice = '未能讀取已加入的 EP 記錄；原有檔案已保留。'
 
     def remember(self, item, status):
+        if item.get('conn_type') == 'ap':
+            return item
         sn = status.get('sn')
         if item.get('forgotten') or status.get('connection') != 'connected' or not isinstance(sn, str) or not 1 <= len(sn) <= 64:
             return item
@@ -188,10 +191,12 @@ class EpFleetBroker(EpBroker):
             self.devices.pop(device_id)
             return {'removed': True, 'device_id': device_id}
 
-    def register(self, ip, primary=False, device_id=None):
+    def register(self, ip, primary=False, device_id=None, conn_type='sta'):
         with self.device_lock:
             for item in self.devices.values():
                 if item['ip'] == ip:
+                    if conn_type == 'ap':
+                        item['conn_type'] = 'ap'
                     return item
             if len(self.devices) >= self.MAX_DEVICES:
                 raise ControlError('目前最多同時管理 8 台 EP。', 409)
@@ -200,7 +205,7 @@ class EpFleetBroker(EpBroker):
             use_primary = primary or not any(item['broker'] is self for item in self.devices.values())
             broker = self if use_primary else self.broker_factory(self.root, device_id, 12000 + index)
             item = {'id': device_id, 'name': f'EP {index:02}', 'ip': ip, 'broker': broker,
-                    'scan_id': 0, 'scan_received_at_ms': 0, 'suppressed_scan': 0}
+                    'conn_type': conn_type, 'scan_id': 0, 'scan_received_at_ms': 0, 'suppressed_scan': 0}
             self.devices[device_id] = item
             return item
 
@@ -276,6 +281,7 @@ class EpFleetBroker(EpBroker):
                           {'connection': 'not_connected', 'control': None, 'error': '連線中斷，請重試。'})
             patrol = getattr(self, 'patrol', None)
             result.append({**status, 'patrol': patrol.status(item['id']) if patrol else {}, 'id': item['id'], 'name': item['name'], 'ip': item['ip'],
+                           'conn_type': item.get('conn_type', 'sta'),
                            'sn': status.get('sn') or item.get('known_sn') or '',
                            'scan_id': item['scan_id'], 'scan_received_at_ms': item['scan_received_at_ms'],
                            'remembered': item.get('remembered', False),
@@ -288,6 +294,14 @@ class EpFleetBroker(EpBroker):
                 'qr_revision': primary.get('qr_revision', ''),
                 'auto_monitoring': bool(self.monitor_thread and self.monitor_thread.is_alive()),
                 'pairing_diagnostics': primary.get('pairing_diagnostics', {})}
+
+    def connect_direct_ap(self):
+        if self.safety_hold():
+            return EpBroker.request(self, 'connect', {'ip': self.DIRECT_AP_IP, 'confirmed': True, 'conn_type': 'ap'})
+        with self.device_lock:
+            item = self.register(self.DIRECT_AP_IP, conn_type='ap')
+            item['monitor_paused'] = True
+        return self.device_request(item['id'], 'connect')
 
     def device_request(self, device_id, operation, payload=None):
         if self.safety_hold():
@@ -303,6 +317,8 @@ class EpFleetBroker(EpBroker):
         if operation == 'connect':
             # The route selects the target; caller data cannot redirect another EP.
             payload = {'ip': item['ip'], 'confirmed': True}
+            if item.get('conn_type') == 'ap':
+                payload['conn_type'] = 'ap'
             if item.get('known_sn'):
                 payload['expected_sn'] = item['known_sn']
         if operation == 'disconnect':

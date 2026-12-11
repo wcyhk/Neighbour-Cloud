@@ -62,6 +62,8 @@ watch(vadInferenceError, (error) => {
 """
     value = cloud_input_recovery(source)
     assert "ref(enabled.value ? 'starting' : 'paused')" in value
+    assert 'let inputStartedAt = enabled.value ? Date.now() : 0' in value
+    assert 'if (inputStartedAt && now - inputStartedAt > 12000)' in value
     assert 'settingsAudioDeviceStore.startStream()' in value
     assert 'microphone_enabled === true' in value
     reset_block = value[value.index('function resetResidentInput()'):value.index('}', value.index('function resetResidentInput()'))]

@@ -92,3 +92,5 @@ def test_robot_console_exposes_offline_download_prompt_and_autostart_cmd_files()
         assert served.headers['content-disposition'] == f'attachment; filename="{name}"'
         body = served.body.decode('utf-8')
         assert '--register-only' in body and 'WScript.Shell' in body
+    cloud_robots = assets.response('/cloud/robots', storage_acceptance=False, client_id='public')
+    assert cloud_robots.status_code == 200 and '<details id="directApBox" hidden' in cloud_robots.body.decode('utf-8')

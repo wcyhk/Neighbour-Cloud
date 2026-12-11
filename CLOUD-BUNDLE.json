@@ -546,8 +546,8 @@
     },
     {
       "path": "airi_overlay/voice-turn.ts",
-      "bytes": 4856,
-      "sha256": "3a3116b2ef331aec9381c0a9c6745e38f00bf7a28ada2fa8d90899c3fa3fea38"
+      "bytes": 4857,
+      "sha256": "5e98a749d40104615e0ae130417eff475d4bb17d099ced6e2c893cfe0c4ef736"
     },
     {
       "path": "contracts/command.schema.json",
@@ -656,8 +656,8 @@
     },
     {
       "path": "deploy/cloud/frontend_wiring.py",
-      "bytes": 38283,
-      "sha256": "12a0584f127cb3f63ad0d5b32bb5f12d66795fef0855ce63c09eeb4fcf3ef414"
+      "bytes": 38881,
+      "sha256": "c0d0fcd3cf901540eb9d801e9659189115c1adcac21a1d8f8868376a591d5ce8"
     },
     {
       "path": "deploy/cloud/gallery_curated.py",
@@ -846,8 +846,8 @@
     },
     {
       "path": "deploy/cloud/robot_assets.py",
-      "bytes": 2245,
-      "sha256": "e1ad0afa54e0fce3b1bf57102c2808aeff15d4fc45f794fa8232fc37a2fce862"
+      "bytes": 2334,
+      "sha256": "b264c58999fff32a3c1bf547ccf9972f2870de883bbe50290b28a13bdf44a942"
     },
     {
       "path": "deploy/cloud/robot_proxy.py",
@@ -856,8 +856,8 @@
     },
     {
       "path": "deploy/cloud/rollout.py",
-      "bytes": 9198,
-      "sha256": "2c8ae444617b23658f757c3da1142315eefa79843a080418c53aa2014e06add1"
+      "bytes": 9195,
+      "sha256": "d90a8641fd7ad2ad4e7b7b6675e162f6a385567f07041ba3f85b99370768da26"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",
@@ -916,8 +916,8 @@
     },
     {
       "path": "deploy/cloud/transcription_api.py",
-      "bytes": 11558,
-      "sha256": "4fa270c84050cfec1932efd088ba942a8119e973c53978d5122b6beab99d6078"
+      "bytes": 11560,
+      "sha256": "916a8e4e326ce157eea8867c15065e57e197862926432797d4b41caa8bc0f2e1"
     },
     {
       "path": "deploy/cloud/usage_restore.py",
@@ -1296,8 +1296,8 @@
     },
     {
       "path": "edge_hub/ep_console.py",
-      "bytes": 25392,
-      "sha256": "e1735e50476b64288155e2749efdfed6dd666d2f535fc5fa01a314d76f34d0a1"
+      "bytes": 25795,
+      "sha256": "60508a62dfb1a82240a8fc848c4c833f3315f3484e4cefedeb7fb2bec6666519"
     },
     {
       "path": "edge_hub/ep_discovery.py",
@@ -1306,8 +1306,8 @@
     },
     {
       "path": "edge_hub/ep_fleet.py",
-      "bytes": 21733,
-      "sha256": "29130e7bf38e9944d8e2fdb5962f4c6cc1fdcf2aa3acf34c594578c56a95d66d"
+      "bytes": 22522,
+      "sha256": "015e9141fdea4777ceebaebb4b9d16c2178ea18a85c75511a2769e1ba9409bb7"
     },
     {
       "path": "edge_hub/ep_manual_pairing.py",
@@ -1701,13 +1701,13 @@
     },
     {
       "path": "edge_hub/static/ep-fleet.html",
-      "bytes": 6693,
-      "sha256": "896669359b9ced3e112c6156ae346d583a75b49c1fc72ae665e80b263513fe04"
+      "bytes": 7065,
+      "sha256": "6d4cc8a4ed9229257c27ea30b097a5520e74f2a283ba3a3464d721561c4f721f"
     },
     {
       "path": "edge_hub/static/ep-fleet.js",
-      "bytes": 36313,
-      "sha256": "221ddd5448c06ca6d6e52d03b4881d42d9bb5cb24e685ecbd4483df39825e00f"
+      "bytes": 37112,
+      "sha256": "104dc75b75d828696953ad0f91a7c86176d9e0c15c5a88051ca6d9b8f900c93e"
     },
     {
       "path": "edge_hub/static/ep-idle-acceptance.html",
@@ -1901,13 +1901,13 @@
     },
     {
       "path": "ep_runtime/console_session.py",
-      "bytes": 46625,
-      "sha256": "20a18c6d947586b3350e69234b1c86a3bed70190a41f99f20499f00daa8f86e8"
+      "bytes": 47385,
+      "sha256": "3b5410e3a98e542fea8e5a9f49db871c1f24a7c465acc59f1cece0f17cdd7cab"
     },
     {
       "path": "ep_runtime/console_tests.py",
-      "bytes": 57826,
-      "sha256": "70f41cf9a5d2081e37cc82462fa8093f22673f7d307c9e901f6029af477ff466"
+      "bytes": 58937,
+      "sha256": "33fcfc87b73cfe071c5377ffe2c3a4ae92bc1b136ddffbd360ae913f31c8e167"
     },
     {
       "path": "ep_runtime/console_worker.py",

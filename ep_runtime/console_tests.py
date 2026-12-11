@@ -1085,6 +1085,23 @@ class ConsoleTests(unittest.TestCase):
         self.session.cancel_pairing()
         self.assertIsNone(self.session.handle('qr-status', {})['svg_base64'])
 
+    def test_direct_ap_connect_uses_ap_mode_and_requires_192_168_2_subnet(self):
+        robot = self.fake_robot()
+        self.session.sdk_loader = lambda: SimpleNamespace(Robot=lambda: robot)
+        with self.assertRaises(ControlError) as invalid:
+            self.session.connect('192.168.1.2', True, conn_type='ap')
+        self.assertEqual(invalid.exception.status, 422)
+        with patch('ifaddr.get_adapters', return_value=[]):
+            with self.assertRaises(ControlError) as missing_wifi:
+                self.session.connect('192.168.2.1', True, conn_type='ap')
+            self.assertEqual(missing_wifi.exception.status, 409)
+            self.assertIn('192.168.2', missing_wifi.exception.reason)
+        with patch('ep_runtime.console_session.local_ep_ip', return_value='192.168.2.2'):
+            status = self.session.handle('connect', {'ip': '192.168.2.1', 'confirmed': True, 'conn_type': 'ap'})
+        self.assertEqual(status['connection'], 'connected')
+        self.assertEqual(status['conn_type'], 'ap')
+        robot.initialize.assert_called_once_with(conn_type='ap', proto_type='udp')
+
 
 if __name__ == '__main__':
     unittest.main()

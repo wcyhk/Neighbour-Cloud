@@ -89,3 +89,30 @@ test('VoiceTurn forwards speech-like AC audio to transcribe and send', async () 
   assert.equal(transcribed, 1)
   assert.deepEqual(sentTexts, ['你好呀'])
 })
+
+test('VoiceTurn accepts softer real laptop speech above lowered energy floor', async () => {
+  const { VoiceTurn } = loadVoiceTurn()
+  const sentTexts = []
+  let transcribed = 0
+  const turn = new VoiceTurn(
+    async () => {
+      transcribed++
+      return '唔該幫手'
+    },
+    async (text) => {
+      sentTexts.push(text)
+    },
+    0,
+    1,
+  )
+
+  const softSpeech = new Float32Array(16000)
+  for (let i = 0; i < softSpeech.length; i++)
+    softSpeech[i] = 0.012 * Math.sin((2 * Math.PI * 220 * i) / 16000)
+
+  turn.ready(softSpeech)
+  await new Promise(resolve => setTimeout(resolve, 40))
+
+  assert.equal(transcribed, 1)
+  assert.deepEqual(sentTexts, ['唔該幫手'])
+})

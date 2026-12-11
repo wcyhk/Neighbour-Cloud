@@ -283,14 +283,17 @@ def cloud_input_recovery(source):
     new = """const inputRecovery = new InputRecovery()
 const inputRecovering = ref(false)
 const inputStatus = ref(enabled.value ? 'starting' : 'paused')
+let inputStartedAt = enabled.value ? Date.now() : 0
+let inputFrameAt = 0
 watch(enabled, value => {
+  inputStartedAt = value ? Date.now() : 0
+  inputFrameAt = 0
   inputStatus.value = value ? 'starting' : 'paused'
 }, { flush: 'sync' })
 watch(inputStatus, state => {
   if (cloudResidentInput)
     window.dispatchEvent(new CustomEvent('resident-input-state', { detail: state }))
 }, { immediate: true })
-let inputFrameAt = 0
 watch(vadFrames, () => {
   if (enabled.value && stream.value?.getAudioTracks().some(track => track.readyState === 'live')) {
     inputFrameAt = Date.now()
@@ -345,9 +348,22 @@ const inputWatchdog = setInterval(() => {
     inputStatus.value = 'waiting'
     return
   }
-  if (Date.now() - inputFrameAt > 5000) {
+  const now = Date.now()
+  if (inputFrameAt === 0) {
+    if (inputStartedAt && now - inputStartedAt > 12000) {
+      inputStatus.value = 'waiting'
+    }
+    else {
+      inputStatus.value = 'starting'
+      if (inputStartedAt && now - inputStartedAt > 1500 && !document.hidden) void inputRecovery.run('resume', async () => {
+        await Promise.race([resumeVAD(), new Promise((_, reject) => setTimeout(() => reject(new Error('input_resume_timeout')), 2000))])
+      })
+    }
+    return
+  }
+  if (now - inputFrameAt > 5000) {
     inputStatus.value = 'waiting'
-    if (inputFrameAt && !document.hidden) void inputRecovery.run('resume', async () => {
+    if (!document.hidden) void inputRecovery.run('resume', async () => {
       await Promise.race([resumeVAD(), new Promise((_, reject) => setTimeout(() => reject(new Error('input_resume_timeout')), 2000))])
     })
   }

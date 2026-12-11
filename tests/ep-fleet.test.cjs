@@ -378,3 +378,13 @@ test('a slow gimbal-stop cannot delay cancelling chassis movement when switching
   await flush()
   assert.equal(f.nodes.get('driveControlLabel').textContent, '操作 TEST-SN-02')
 })
+
+test('local direct-ap button connects explicitly on click without polling/startup auto-connect', async () => {
+  const f = await fixture({ hardwareOnly: true, manualOnly: true })
+  assert.equal(f.calls.some(call => call.url.endsWith('/direct-ap')), false)
+  f.nodes.get('connectDirectAp').listeners.click()
+  await flush()
+  const directCall = f.calls.find(call => call.url.endsWith('/direct-ap'))
+  assert.deepEqual(directCall, { url: '/api/v1/robot/ep/direct-ap', method: 'POST', body: {} })
+  assert.equal(f.nodes.get('pairStatus').textContent, '已透過直連模式連上 EP；請點選「開啟遙控」查看畫面。')
+})

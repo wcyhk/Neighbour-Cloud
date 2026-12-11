@@ -49,6 +49,7 @@ def test_staff_proxy_is_fixed_origin_bounded_and_never_replays_unknown_commands(
         assert client.get(path+'fleet',headers=headers).status_code==403 and len(calls)==count
         staff[0] = True
         assert client.get(path+'private-key',headers=headers).status_code==404 and len(calls)==count
+        assert client.post(path+'direct-ap',headers=headers).status_code==404 and len(calls)==count
         assert client.get(path+'devices/ep-1/frame.jpg?redirect=evil',headers=headers).status_code==422
         assert client.get(path+'devices/ep-1/frame.jpg?after=old',headers=headers).status_code==204
         mode[0] = 'network'

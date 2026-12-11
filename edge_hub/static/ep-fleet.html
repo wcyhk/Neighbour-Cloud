@@ -24,6 +24,7 @@ __SERVICE_SHELL__
       <button id="makeQr" type="button" class="primary">顯示連線碼</button>
       <p id="networkName" class="network-name"></p>
       <details class="pair-options"><summary>換 Wi-Fi／手動設定</summary><form id="manualWifiForm"><label for="wifiSsid">Wi-Fi 名稱</label><input id="wifiSsid" maxlength="32" required autocomplete="off"><label for="wifiPassword">Wi-Fi 密碼</label><input id="wifiPassword" type="password" maxlength="63" autocomplete="off"><button id="manualWifiQr" type="submit">更新連線碼</button></form></details>
+      <details id="directApBox" class="pair-options"><summary>比賽備用：筆電直連 EP（不經路由器）</summary><p>把 EP 實體開關撥到「直連模式」，筆電 Wi-Fi 連上機體熱點後按此連線（固定位址 192.168.2.1，僅供本機單台展示）。</p><button id="connectDirectAp" type="button">直連 EP（192.168.2.1）</button></details>
       <button id="backToDevices" class="text-button" type="button" hidden>返回機體清單</button>
     </section>
     <section id="devicesView" class="devices-view" aria-label="EP 機體清單" hidden>
