@@ -185,6 +185,8 @@ class CloudWebAssets:
             headers['Permissions-Policy'] = 'microphone=(), camera=(), autoplay=(self)'
             if re.fullmatch(r'/cloud/robot-assets/ep-(?:console|fleet)-[a-f0-9]{12}\.js', path):
                 headers['Cache-Control'] = 'public, max-age=3600, immutable'
+            if path in ('/cloud/robot-assets/START-ROBOT-CONSOLE.cmd', '/cloud/robot-assets/START-ROBOT-REMOTE.cmd'):
+                headers['Content-Disposition'] = f'attachment; filename="{Path(path).name}"'
             return Response(admin[0], media_type=admin[1], headers=headers)
         if path in ('/cloud/resident', '/cloud/resident/'):
             if storage_acceptance:

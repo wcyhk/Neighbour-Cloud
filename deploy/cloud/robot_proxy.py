@@ -48,6 +48,14 @@ def robot_router(presentation, authorize, client_getter):
                                             timeout=httpx.Timeout(25, connect=4, pool=2))
             response = await client.send(outgoing, stream=True, follow_redirects=False)
             try:
+                if (response.headers.get('ngrok-error-code') == 'ERR_NGROK_3200'
+                        or (response.status_code == 404 and response.headers.get('ngrok-error-code'))):
+                    return JSONResponse({
+                        'detail': '現場機械人連接程式目前離線。請在現場電腦執行 START-ROBOT-CONSOLE.cmd 及 START-ROBOT-REMOTE.cmd。',
+                        'code': 'robot_bridge_offline',
+                        'operation_outcome': 'read_unavailable' if request.method == 'GET' else 'unknown',
+                        'retry_policy': 'manual_review',
+                    }, status_code=503)
                 if 300 <= response.status_code < 400:
                     raise HTTPException(503, '現場連接程式需要更新，未轉送控制指令。')
                 content = bytearray()

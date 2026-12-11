@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parents[2] / 'edge_hub/static'
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def robot_assets():
@@ -29,4 +30,8 @@ def robot_assets():
         responses[alias] = (data, mime)
         preloads.append('<link rel="modulepreload" data-robot-script="' + kind + '" href="' + alias + '">')
     responses['/cloud/robots'] = (page.replace('</head>', ''.join(preloads) + '</head>', 1).encode(), 'text/html')
+    for launcher in ('START-ROBOT-CONSOLE.cmd', 'START-ROBOT-REMOTE.cmd'):
+        source = ROOT / launcher
+        if source.is_file():
+            responses['/cloud/robot-assets/' + launcher] = (source.read_bytes(), 'text/plain; charset=utf-8')
     return responses

@@ -326,13 +326,20 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
         node('devicesView').hidden = false
       }
       updateControls()
+      if (window.parent && window.parent !== window)
+        window.parent.postMessage({ type: 'neighbour-robot-offline', offline: false }, window.location.origin)
     }
-    catch {
+    catch (error) {
       for (const model of models.values()) model.connection = 'not_connected'
       await releaseAll()
       updateControls()
       renderList()
-      node('fleetNotice').textContent = '控制台連線中斷，正在自動重連；如機體仍移動，請現場停機。'
+      const detail = typeof error?.message === 'string' ? error.message : ''
+      node('fleetNotice').textContent = detail.includes('現場機械人連接程式')
+        ? `${detail} 正在自動重連；如機體仍移動，請現場停機。`
+        : '控制台連線中斷，正在自動重連；如機體仍移動，請現場停機。'
+      if (window.parent && window.parent !== window)
+        window.parent.postMessage({ type: 'neighbour-robot-offline', offline: true, detail }, window.location.origin)
     }
     finally { polling = false }
   }

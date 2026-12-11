@@ -1,7 +1,15 @@
 <section id="panel-robots" role="tabpanel" aria-labelledby="tab-robots" hidden>
   <section class="service-card robot-workspace"><div class="robot-workspace-heading"><div><h2>機械人控制</h2><p id="robotConsoleStatus" role="status">正在準備現場控制台…</p></div><div class="robot-workspace-actions"><button id="retryRobotConsole" type="button" hidden>重新連接</button></div></div>
+    <div id="robotBridgeOffline" class="robot-bridge-offline" role="alert" hidden>
+      <strong>未能連接現場機械人控制台</strong>
+      <p>請在與 EP 機械人連接同一個 Wi-Fi 的現場電腦下載以下兩個啟動檔，按順序執行 <code>START-ROBOT-CONSOLE.cmd</code> 與 <code>START-ROBOT-REMOTE.cmd</code>（執行後會自動加入 Windows 開機啟動；全新電腦須先備妥專案 <code>.venv</code>、<code>ngrok</code> 及一次本機 token 設定）。</p>
+      <div class="robot-download-links">
+        <a href="/cloud/robot-assets/START-ROBOT-CONSOLE.cmd" download="START-ROBOT-CONSOLE.cmd">下載 START-ROBOT-CONSOLE.cmd</a>
+        <a href="/cloud/robot-assets/START-ROBOT-REMOTE.cmd" download="START-ROBOT-REMOTE.cmd">下載 START-ROBOT-REMOTE.cmd</a>
+      </div>
+    </div>
     <div class="module-stage"><div id="robotBoot" class="module-boot" hidden aria-hidden="true"><span class="module-boot-mark">鄰</span><strong>正在準備機械人控制台</strong><span class="module-boot-dots"><i></i><i></i><i></i></span></div><iframe id="robotConsoleFrame" title="EP 機械人控制台" allow="microphone 'none'; camera 'none'; fullscreen" allowfullscreen referrerpolicy="no-referrer" hidden></iframe></div>
-    <details class="robot-workspace-help"><summary>連線提示</summary><p>沿用管理工作台的登入，現場同街外都在此操作，不用額外 Google 驗證。現場電腦需要開機、同 EP 在同一網絡，並執行現場及遠端連接程式。</p><p>啟動程式不會自行連接、開鏡頭或移動 EP。巡查候選的三張相片可經已配對現場程式送到雲端；真實巡查流程仍須現場驗收。</p></details>
+    <details class="robot-workspace-help"><summary>連線提示與開機啟動檔下載</summary><p>沿用管理工作台的登入，現場同街外都在此操作，不用額外 Google 驗證。現場電腦需要開機、同 EP 在同一網絡，並執行現場及遠端連接程式。</p><div class="robot-download-links"><a href="/cloud/robot-assets/START-ROBOT-CONSOLE.cmd" download="START-ROBOT-CONSOLE.cmd">下載 START-ROBOT-CONSOLE.cmd</a><a href="/cloud/robot-assets/START-ROBOT-REMOTE.cmd" download="START-ROBOT-REMOTE.cmd">下載 START-ROBOT-REMOTE.cmd</a></div><p>啟動程式不會自行連接、開鏡頭或移動 EP；執行後會自動加入目前 Windows 帳戶的開機啟動資料夾。巡查候選的三張相片可經已配對現場程式送到雲端；真實巡查流程仍須現場驗收。</p></details>
   </section>
   <section class="service-card patrol-planner">
     <details id="patrolPlanning"><summary>地圖與巡查路線</summary>

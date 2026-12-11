@@ -74,3 +74,21 @@ def test_formal_governance_assets_describe_cloud_photos_and_current_ledger_resto
     assert '不包含相片原檔' not in content
     assert 'import { cloudFetch as fetch }' in content
     assert '復原前須再核對現行清除紀錄及用量' in content
+
+
+def test_robot_console_exposes_offline_download_prompt_and_autostart_cmd_files():
+    assets = CloudWebAssets()
+    admin = assets.response('/cloud/admin', storage_acceptance=False, client_id='public')
+    html = admin.body.decode()
+    assert 'id="robotBridgeOffline"' in html
+    assert '/cloud/robot-assets/START-ROBOT-CONSOLE.cmd' in html
+    assert '/cloud/robot-assets/START-ROBOT-REMOTE.cmd' in html
+    for name in ('START-ROBOT-CONSOLE.cmd', 'START-ROBOT-REMOTE.cmd'):
+        path = '/cloud/robot-assets/' + name
+        blocked = assets.response(path, storage_acceptance=True, client_id='public')
+        assert blocked.status_code == 423
+        served = assets.response(path, storage_acceptance=False, client_id='public')
+        assert served.status_code == 200
+        assert served.headers['content-disposition'] == f'attachment; filename="{name}"'
+        body = served.body.decode('utf-8')
+        assert '--register-only' in body and 'WScript.Shell' in body

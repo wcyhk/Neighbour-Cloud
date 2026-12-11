@@ -15,6 +15,16 @@
   ],
   "files": [
     {
+      "path": "START-ROBOT-CONSOLE.cmd",
+      "bytes": 2322,
+      "sha256": "561796f4c6f0fee966d7fa552a11d5bde8ea572e7d6f93cc4078ced368a78236"
+    },
+    {
+      "path": "START-ROBOT-REMOTE.cmd",
+      "bytes": 3204,
+      "sha256": "c2c747273b977f13d21c5af2c9c6c30a2b8eb5481d5997ff33af999e17809db8"
+    },
+    {
       "path": "airi_bridge/package.json",
       "bytes": 399,
       "sha256": "de395b3e883bed76f200cb9403aae56c20c518fef43a08cb12998a306cbc9fac"
@@ -836,18 +846,18 @@
     },
     {
       "path": "deploy/cloud/robot_assets.py",
-      "bytes": 1955,
-      "sha256": "3cb492d4adcc93931e23a62a35871fbe3454cba42608242ed3d9170fc31a852c"
+      "bytes": 2245,
+      "sha256": "e1ad0afa54e0fce3b1bf57102c2808aeff15d4fc45f794fa8232fc37a2fce862"
     },
     {
       "path": "deploy/cloud/robot_proxy.py",
-      "bytes": 4182,
-      "sha256": "413e0e5541533f27a8a118ce2f8df93d3acd4c9cb790ab3c4e8c87d3e4037856"
+      "bytes": 4827,
+      "sha256": "9f61c4341539e4a5903d5be7ffe7e678573d1ed0507e66973a65b6f9b210fadd"
     },
     {
       "path": "deploy/cloud/rollout.py",
-      "bytes": 9192,
-      "sha256": "cdf10f4cb045f03b807ada9b3dae5d93c75363243e4284e3044412869c9b6254"
+      "bytes": 9198,
+      "sha256": "2c8ae444617b23658f757c3da1142315eefa79843a080418c53aa2014e06add1"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",
@@ -1111,18 +1121,18 @@
     },
     {
       "path": "deploy/cloud/web/robots.css",
-      "bytes": 1600,
-      "sha256": "cc5dde605534a97faba6e216fb7e9683e5c81430c211801065b19237d0673e39"
+      "bytes": 2229,
+      "sha256": "e3db1303f21e35059c0ab9ed21e341a45f9c9806749e47bc1890e3bbf2752425"
     },
     {
       "path": "deploy/cloud/web/robots.html",
-      "bytes": 3747,
-      "sha256": "0b74182f69f48a73ec769cc1a039c8c177ba5b7e7b01bc6c778b042e1979388c"
+      "bytes": 4946,
+      "sha256": "e206b125420c8166b99f7c860b30fc128f70a7d03361acd612f9669f78a4b7a1"
     },
     {
       "path": "deploy/cloud/web/robots.js",
-      "bytes": 2212,
-      "sha256": "daba9b3421e006f94ad0e0e7a287173316a6685b806fbc0cad5737bd8c9ed483"
+      "bytes": 2935,
+      "sha256": "97264eb643549370f2d3b1450c5caa45100470c30d33ec147340792f3640dbf5"
     },
     {
       "path": "deploy/cloud/web/shell.css",
@@ -1156,8 +1166,8 @@
     },
     {
       "path": "deploy/cloud/web_assets.py",
-      "bytes": 14002,
-      "sha256": "7fdaf29665a26a1c0b869b9bb8479bc73067e0e960a2a6e5deb451a930910709"
+      "bytes": 14213,
+      "sha256": "0a5076a1b47c9e2ce58faea219d3b54b00182ff8b20db3bfaae1ad2d15e59cf1"
     },
     {
       "path": "docs/gaia-community-architecture-2026-11-05.md",
@@ -1696,8 +1706,8 @@
     },
     {
       "path": "edge_hub/static/ep-fleet.js",
-      "bytes": 35746,
-      "sha256": "836bdb7812a11826dab7543bf404177de5f2f37b6eecc940ce752f14b893f744"
+      "bytes": 36313,
+      "sha256": "221ddd5448c06ca6d6e52d03b4881d42d9bb5cb24e685ecbd4483df39825e00f"
     },
     {
       "path": "edge_hub/static/ep-idle-acceptance.html",
@@ -2076,8 +2086,8 @@
     },
     {
       "path": "tools/cloud_bundle.py",
-      "bytes": 6184,
-      "sha256": "2cf0388d5931c1b085a84556b9e980a6022f323f5c9069bed9dd3d539a259de1"
+      "bytes": 6252,
+      "sha256": "6694334cea56fe011aa344ad9beff1d1768d67f7d3b6c0de9242dfceef0b72b9"
     },
     {
       "path": "tools/cloud_frontend_assets.py",

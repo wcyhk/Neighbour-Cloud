@@ -23,6 +23,8 @@ def test_staff_proxy_is_fixed_origin_bounded_and_never_replays_unknown_commands(
             raise httpx.ReadError('synthetic response lost')
         if mode[0] == 'redirect':
             return httpx.Response(307, headers={'Location':'https://evil.invalid/private'})
+        if mode[0] == 'ngrok_offline':
+            return httpx.Response(404, headers={'ngrok-error-code':'ERR_NGROK_3200'}, text='Endpoint offline')
         if request.url.path.endswith('/frame.jpg'):
             await asyncio.sleep(.03)
             return httpx.Response(200,content=b'synthetic JPEG',headers={'X-Frame-Age-Ms':'1199','X-Frame-State':'frame'})
@@ -57,5 +59,13 @@ def test_staff_proxy_is_fixed_origin_bounded_and_never_replays_unknown_commands(
         mode[0] = 'redirect'
         count = len(calls)
         assert client.get(path+'fleet',headers=headers).status_code==503 and len(calls)==count+1
+        mode[0] = 'ngrok_offline'
+        count = len(calls)
+        get_off = client.get(path+'fleet',headers=headers)
+        assert get_off.status_code==503 and get_off.json()['code']=='robot_bridge_offline' and get_off.json()['operation_outcome']=='read_unavailable'
+        post_off = client.post(path+'qr',headers=headers,json={'device_id':'ep-1'})
+        assert post_off.status_code==503 and post_off.json()['code']=='robot_bridge_offline' and post_off.json()['operation_outcome']=='unknown'
+        assert len(calls)==count+2
+        count = len(calls)
         profile['robot_remote_url']='http://127.0.0.1:8000'
-        assert client.get(path+'fleet',headers=headers).status_code==503 and len(calls)==count+1
+        assert client.get(path+'fleet',headers=headers).status_code==503 and len(calls)==count

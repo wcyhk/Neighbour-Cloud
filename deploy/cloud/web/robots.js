@@ -2,6 +2,7 @@ const frame = document.getElementById('robotConsoleFrame')
 const status = document.getElementById('robotConsoleStatus')
 const retry = document.getElementById('retryRobotConsole')
 const boot = document.getElementById('robotBoot')
+const offlineBox = document.getElementById('robotBridgeOffline')
 let ready = false, timer
 function pause() {
   if (ready) frame.contentWindow?.postMessage({ type: 'neighbour-robot-pause' }, location.origin)
@@ -9,6 +10,7 @@ function pause() {
 function connect() {
   clearTimeout(timer)
   ready = false
+  if (offlineBox) offlineBox.hidden = true
   status.textContent = '正在載入控制台，沿用管理工作台登入…'
   retry.hidden = true
   window.dispatchEvent(new Event('cloud-robot-reset'))
@@ -18,7 +20,11 @@ function connect() {
   boot.hidden = false
   frame.src = '/cloud/robots'
   timer = setTimeout(() => {
-    if (!ready) { status.textContent = '控制台未完成載入，可以重新連接。'; retry.hidden = false }
+    if (!ready) {
+      if (offlineBox) offlineBox.hidden = false
+      status.textContent = '無法連接現場機械人控制台，請在現場電腦執行啟動檔，或下載下方開機啟動檔。'
+      retry.hidden = false
+    }
   }, 20000)
 }
 function read() {
@@ -40,8 +46,19 @@ window.addEventListener('message', event => {
     retry.hidden = false
     if (location.hash !== '#robots') pause()
   }
+  if (event.data?.type === 'neighbour-robot-offline') {
+    const isOffline = Boolean(event.data.offline)
+    if (offlineBox) offlineBox.hidden = !isOffline
+    if (isOffline) {
+      status.textContent = '無法連接現場機械人控制台，請在現場電腦執行啟動檔，或下載下方開機啟動檔。'
+      retry.hidden = false
+    } else if (ready) {
+      status.textContent = '控制台已載入，請選擇機體。'
+    }
+  }
   if (event.data?.type === 'neighbour-robot-error') {
     clearTimeout(timer)
+    if (offlineBox) offlineBox.hidden = false
     status.textContent = '管理登入未能核對，請重新進入管理工作台。'
     retry.hidden = false
   }
