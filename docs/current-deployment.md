@@ -4,22 +4,22 @@
 
 - 正式入口：[鄰伴智慧社區平台](https://neighbour-yuenhk-live.onrender.com/)（短網址入口：`https://wcy.hk/neighbour/`）
 - 公開原始碼庫：[wcyhk/Neighbour-Cloud](https://github.com/wcyhk/Neighbour-Cloud)
-- 最近程式部署：2026-12-11，`e473275e3054c5499b626985f1f89e07bd21fe3a`（`libsql-reconnect-20261211-barrier49`，Deploy `dep-dcdl6hu7bikc73eng620`，實例 `srv-dbii3qijnfac73cgabd0-xxh96`）
+- 最近程式部署：2026-12-11，`77cc535ace476369dcd9cd2a4df8e5ff6dae95da`（`robot-launcher-offline-20261211-barrier50`，Deploy `dep-dcdn7dvlot8c7393982g`，實例 `srv-dbii3qijnfac73cgabd0-fm847`）
 - 最近功能更新：
   - 公開 GitHub 原始碼庫（`wcyhk/Neighbour-Cloud`）與 `https://wcy.hk/neighbour/` 入口跳轉；
   - 自然情境動作與掌心朝向校準（`barrier46`）；
   - 修復桌面（`1280×800`）、窄屏 LED（`256×768`）及手機（`390×844`）提示欄與輸入框垂直裁切（`barrier47`，`frontend127` 970 項資產）；
   - 預設關閉自動開咪（`cloud_presentation` `revision 27`、`microphone_enabled: false`，頁面預設顯示「開始語音傾談」）、前端語音能量閘門與後端 Whisper 提示詞／幻覺變體過濾（`barrier47–48`）；
-  - 修復長駐進程內 Turso Hrana 閒置 stream 過期引致的 `POST /api/v1/resident/chat` `503 storage_unavailable`：於 `deploy/cloud/libsql_connection.py` 及 `database_profile.py` 僅對交易外單條純 `SELECT` 作廢舊句柄後重連重試一次，寫入與交易內操作維持 fail-closed 不盲目重試並於下一請求重連恢復（`barrier49`）。
+  - 修復長駐進程內 Turso Hrana 閒置 stream 過期引致的 `POST /api/v1/resident/chat` `503 storage_unavailable`（`barrier49`）；
+  - 加入可攜式開機自動啟動 `START-ROBOT-CONSOLE.cmd`／`START-ROBOT-REMOTE.cmd`（寫入 Windows 開機最小化捷徑並打包至雲端）與 `/cloud/robot-assets/START-ROBOT-*.cmd` 附件下載，並於機械人控制台離線／`ERR_NGROK_3200`（轉譯為 HTTP `503 robot_bridge_offline`）時顯示下載與執行指引（`barrier50`）。
 - 主機：Render Free、Singapore、單實例（`autoDeploy: no`）；資料：Turso Free。
 - 本次說明文件更新不觸發 Render 重新部署，亦不更改任何線上運行程式或設定。
 
 ## 已核對甚麼？
 
-- 完整 5 項隔離驗收門檻通過：885 項後端 pytest、154 項 Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與 36 題廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 `test_cloud_libsql_adapter.py`／`test_cloud_database_profile.py` 重連 TDD 單元測試全數通過。
-- 線上正式 HTTPS 入口與 27 項核心／入口資產逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
+- 完整 5 項隔離驗收門檻通過：886 項後端 pytest、154 項 Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與 36 題廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加機器人離線轉譯與 `.cmd` 資產單元測試通過。
+- 線上正式 HTTPS 入口與 32 項核心／入口／機械人控制資產（含 `/cloud/robot-assets/START-ROBOT-CONSOLE.cmd` 2,322 位元組及 `START-ROBOT-REMOTE.cmd` 3,204 位元組，`Content-Disposition: attachment`）逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
 - Turso 全 13 項雜湊（含 `cloud_presentation` `revision 27`、`microphone_enabled: false` 與 `MB842_count: 1`）審批前後完全一致，歷史用量配額沒有減少。
-- `barrier49` 上線後於瀏覽器 `1280×800` 實測一般廣東話 FAQ（`「你好，請問垃圾分類有邊幾類？」`）：`POST /api/v1/resident/chat` 回傳 `200 OK` 並顯示 Gemma 完整廣東話回覆，預設保持「開始語音傾談」（`aria-pressed="false"`）及提示欄零裁切；測試時前端顯示「語音暫時未能完成朗讀，文字已保留」。
 
 ## 驗收與限制
 
