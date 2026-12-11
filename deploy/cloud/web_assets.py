@@ -203,7 +203,13 @@ class CloudWebAssets:
             return HTMLResponse(data, headers=headers)
         source = self.files.get(path)
         if source is not None and not storage_acceptance:
-            if re.search(r'-[A-Za-z0-9_-]{8,}\.', source.name):
+            if (path.startswith('/assets/onnx-3.8.1/')
+                    or re.fullmatch(r'/assets/(?:process\.worklet|audio-processor)-[A-Za-z0-9_-]+\.js', path)):
+                headers['Content-Security-Policy'] = (
+                    "default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; "
+                    "connect-src 'self' blob: data:; worker-src 'self' blob:; base-uri 'none'")
+            if (re.search(r'-[A-Za-z0-9_-]{8,}\.', source.name)
+                    or path.startswith(('/assets/onnx-3.8.1/', '/assets/models/onnx-community/silero-vad/'))):
                 headers['Cache-Control'] = 'public, max-age=3600'
             return FileResponse(source, media_type=SUFFIX_TYPES[source.suffix], headers=headers)
         return None

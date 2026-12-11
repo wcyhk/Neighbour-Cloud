@@ -5,6 +5,8 @@ from deploy.cloud.frontend_wiring import (
     cloud_audio_device,
     cloud_input_recovery,
     cloud_main,
+    cloud_vad_runtime,
+    cloud_vad_store,
     resident_page,
 )
 
@@ -63,7 +65,8 @@ watch(vadInferenceError, (error) => {
     value = cloud_input_recovery(source)
     assert "ref(enabled.value ? 'starting' : 'paused')" in value
     assert 'let inputStartedAt = enabled.value ? Date.now() : 0' in value
-    assert 'if (inputStartedAt && now - inputStartedAt > 12000)' in value
+    assert 'if (inputStartedAt && now - inputStartedAt > 20000)' in value
+    assert 'void primeVAD()' in value
     assert 'settingsAudioDeviceStore.startStream()' in value
     assert 'microphone_enabled === true' in value
     reset_block = value[value.index('function resetResidentInput()'):value.index('}', value.index('function resetResidentInput()'))]
@@ -85,3 +88,49 @@ def test_cloud_main_keeps_settings_routes_in_staff_memory_history_only():
     assert 'font-xiaolai/index.css' not in result and cloud_main(result) == result
     with pytest.raises(ValueError):
         cloud_main('upstream changed')
+
+
+def test_cloud_vad_runtime_and_store_provide_ios_priming_and_resampling():
+    vad_source = """export function createVADStates(vad: BaseVAD, vadAudioWorkletUrl: string, options?: VADAudioOptions) {
+  let audioContext = new AudioContext(audioContextOptions)
+  async function initialize() {
+    if (!audioContext || audioContext.state === 'closed') {
+      audioContext = new AudioContext(audioContextOptions)
+    }
+      audioWorkletNode.port.onmessage = (event) => {
+        const { buffer } = event.data
+        if (buffer && buffer.length > 0) audioQueue?.push(new Float32Array(buffer))
+      }
+  }
+  async function start(stream: MediaStream) {
+      if (audioContext.state === 'suspended') {
+        await audioContext.resume()
+      }
+  }
+  function stop() {
+  }
+  return {
+    initialize,
+    start,
+  }
+}"""
+    wired_runtime = cloud_vad_runtime(vad_source)
+    assert 'export function primeVADAudioContext(' in wired_runtime
+    assert 'createAudioContextSafe(' in wired_runtime
+    assert 'const ratio = rate / 16000' in wired_runtime
+    assert 'Promise.race([audioContext.resume()' in wired_runtime
+
+    store_source = """import { createVAD, createVADStates } from '../../../workers/vad'
+export function useVAD() {
+  const isSpeechProb = ref(0)
+          isSpeechProb.value = data.probability
+  return {
+    isSpeechProb,
+    init,
+    start,
+  }
+}"""
+    wired_store = cloud_vad_store(store_source)
+    assert "import { primeVADAudioContext } from '../../../libs/audio/vad'" in wired_store
+    assert 'prime: () => primeVADAudioContext()' in wired_store
+    assert 'processedFrames' in wired_store

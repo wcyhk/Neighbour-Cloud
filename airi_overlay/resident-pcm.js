@@ -57,7 +57,8 @@ export class ResidentPcm {
     if (this.controller.signal.aborted)
       return
     this.context ??= new (globalThis.AudioContext || globalThis.webkitAudioContext)({ sampleRate: 24000 })
-    await this.context.resume()
+    if (this.context.state !== 'running')
+      await Promise.race([this.context.resume().catch(() => {}), this.wait(2500)])
     if (this.context.state !== 'running')
       throw new Error('audio_locked')
     this.prepareAnalysis()

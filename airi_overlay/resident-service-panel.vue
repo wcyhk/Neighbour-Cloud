@@ -21,7 +21,7 @@ import { createResidentTextFilter, readResidentReply, residentMessageParts, resi
 import { ResidentSession } from './resident-session.js'
 import { residentUiPhase } from './resident-ui-state.js'
 
-defineProps<{ listening: boolean, voiceUnavailable?: boolean, voiceRecovering?: boolean, inputStatus?: string }>()
+const props = defineProps<{ listening: boolean, voiceUnavailable?: boolean, voiceRecovering?: boolean, inputStatus?: string }>()
 const emit = defineEmits<{ microphone: [], endSession: [], speaking: [boolean] }>()
 const cloudResident = Reflect.get(globalThis, '__NEIGHBOUR_CLOUD__') === true
 const presentation = Reflect.get(globalThis, '__NEIGHBOUR_PRESENTATION__') || {}
@@ -83,6 +83,35 @@ const speechSettings = useSpeechStore()
 const speechOutput = useSpeechOutputControlStore()
 const { nowSpeaking } = storeToRefs(useSpeakingStore())
 const { audioContext: residentAudioContext } = useAudioContext()
+function setAudioSession(withMic: boolean) {
+  try {
+    const session = (navigator as Navigator & { audioSession?: { type?: string } }).audioSession
+    if (session)
+      session.type = withMic || props.listening ? 'play-and-record' : 'playback'
+  }
+  catch { /* AudioSession API is optional outside iOS/iPadOS Safari. */ }
+}
+function unlockResidentAudio(withMic = false) {
+  setAudioSession(withMic)
+  const ctx = residentAudioContext
+  if (!ctx || ctx.state === 'closed')
+    return
+  try {
+    if (ctx.state !== 'running') {
+      void ctx.resume().catch(() => {})
+      const source = ctx.createBufferSource()
+      source.buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 24000)
+      source.connect(ctx.destination)
+      source.start(0)
+    }
+  }
+  catch { /* Keep resident text chat usable if browser audio stays locked. */ }
+}
+function onMicrophoneClick() {
+  unlockResidentAudio(!props.listening)
+  emit('microphone')
+}
+watch(() => props.listening, listening => setAudioSession(listening))
 const speechActive = ref(false)
 const conversationPhase = computed(() => residentUiPhase({
   busy: busy.value,
@@ -371,6 +400,8 @@ function beginSpeech() {
   return intent
 }
 async function sendMessage(text = draft.value, voice = true, inputEndedAt?: number) {
+  if (voice)
+    unlockResidentAudio(props.listening)
   inactivity.check()
   text = text.trim()
   if (!text || busy.value)
@@ -614,6 +645,8 @@ onMounted(() => {
   if (residentApi.cloud)
     Reflect.set(globalThis, '__NEIGHBOUR_RESIDENT_IDLE__', () => !busy.value && !draft.value && messages.value.length === 0 && !session.profile)
   window.addEventListener('resident-avatar-ready', greetAvatar)
+  window.addEventListener('pointerdown', onUserGestureUnlock, { capture: true, passive: true })
+  window.addEventListener('touchstart', onUserGestureUnlock, { capture: true, passive: true })
   touch()
   window.addEventListener('message', acknowledgeReady)
   window.addEventListener('focus', checkIdle)
@@ -632,6 +665,8 @@ onUnmounted(() => {
   if (residentApi.cloud)
     Reflect.deleteProperty(globalThis, '__NEIGHBOUR_RESIDENT_IDLE__')
   window.removeEventListener('resident-avatar-ready', greetAvatar)
+  window.removeEventListener('pointerdown', onUserGestureUnlock, { capture: true })
+  window.removeEventListener('touchstart', onUserGestureUnlock, { capture: true })
   residentGesture('clear')
   window.removeEventListener('message', acknowledgeReady)
   session.reset()
@@ -641,6 +676,10 @@ onUnmounted(() => {
   inactivity.stop()
   clearAudio()
 })
+function onUserGestureUnlock() {
+  if (residentAudioContext && residentAudioContext.state !== 'running')
+    unlockResidentAudio(props.listening)
+}
 function checkIdle() {
   inactivity.check()
 }
@@ -706,7 +745,7 @@ function checkIdle() {
     <form @submit.prevent="sendMessage()">
       <label class="resident-input-label" for="residentDraft">想講啲咩？</label><textarea id="residentDraft" v-model="draft" rows="2" maxlength="2000" required placeholder="直接講，或者喺度打字…" @input="touch" />
       <div class="resident-panel-actions">
-        <button type="button" data-hand-action="microphone" :aria-pressed="listening" @click="emit('microphone')">
+        <button type="button" data-hand-action="microphone" :aria-pressed="listening" @click="onMicrophoneClick">
           {{ listening ? inputStatus === 'starting' ? '準備收音中 · 暫停' : inputStatus === 'failed' ? '重新準備語音' : inputStatus === 'waiting' ? '點一下啟動收音' : inputStatus === 'speaking' ? '朗讀中 · 暫停收音' : '正在聆聽 · 暫停' : '開始語音傾談' }}
         </button><button v-if="speechActive" type="button" data-hand-action="stop-voice" @click="clearAudio">
           停止朗讀

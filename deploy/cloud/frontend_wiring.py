@@ -302,6 +302,7 @@ watch(vadFrames, () => {
 })
 function resumeMicrophone() {
   if (!enabled.value) {
+    void primeVAD()
     enabled.value = true
     void resumeVAD()
     if (!stream.value || !stream.value.getAudioTracks().some(track => track.readyState === 'live')) {
@@ -314,6 +315,7 @@ function resumeMicrophone() {
   // This synchronous call preserves the resident's click activation when a
   // browser suspends the input AudioContext. It opens no second microphone.
   if (inputStatus.value !== 'ready') {
+    void primeVAD()
     if (vadInferenceError.value) {
       disposeVAD()
       void initVAD()
@@ -350,7 +352,7 @@ const inputWatchdog = setInterval(() => {
   }
   const now = Date.now()
   if (inputFrameAt === 0) {
-    if (inputStartedAt && now - inputStartedAt > 12000) {
+    if (inputStartedAt && now - inputStartedAt > 20000) {
       inputStatus.value = 'waiting'
     }
     else {
@@ -408,7 +410,7 @@ onUnmounted(() => {
     capture = 'inferenceError: vadInferenceError } = useVAD'
     if normal.count(capture) != 1:
         raise ValueError('cloud_input_progress_anchor_requires_review')
-    normal = normal.replace(capture, 'inferenceError: vadInferenceError, processedFrames: vadFrames, resume: resumeVAD } = useVAD')
+    normal = normal.replace(capture, 'inferenceError: vadInferenceError, processedFrames: vadFrames, prime: primeVAD, resume: resumeVAD } = useVAD')
     binding = ':voice-unavailable="!!vadInferenceError || !!hearingPipeline.error"'
     if normal.count(binding) != 1:
         raise ValueError('cloud_input_recovery_binding_requires_review')
@@ -418,28 +420,111 @@ onUnmounted(() => {
 
 
 def cloud_vad_runtime(source):
-    """Add an explicit user-gesture resume without changing native source."""
+    """Add synchronous iOS gesture priming and 16 kHz resampling without changing native source."""
     newline = '\r\n' if '\r\n' in source else '\n'
     normal = source.replace('\r\n', '\n')
-    anchor = '  function stop() {\n'
-    if normal.count(anchor) != 1:
+    top_anchor = 'export function createVADStates('
+    ctx_anchor = '  let audioContext = new AudioContext(audioContextOptions)'
+    init_ctx_anchor = '    if (!audioContext || audioContext.state === \'closed\') {\n      audioContext = new AudioContext(audioContextOptions)\n    }'
+    msg_anchor = '      audioWorkletNode.port.onmessage = (event) => {\n        const { buffer } = event.data\n        if (buffer && buffer.length > 0) audioQueue?.push(new Float32Array(buffer))\n      }'
+    resume_anchor = '      if (audioContext.state === \'suspended\') {\n        await audioContext.resume()\n      }'
+    stop_anchor = '  function stop() {\n'
+    if any(normal.count(a) != 1 for a in (top_anchor, ctx_anchor, init_ctx_anchor, msg_anchor, resume_anchor, stop_anchor)):
         raise ValueError('cloud_vad_resume_anchor_requires_review')
-    normal = normal.replace(anchor, "  function resume() {\n    return audioContext?.state !== 'closed' ? audioContext.resume() : Promise.resolve()\n  }\n\n" + anchor)
-    normal = normal.replace('    initialize,\n    start,', '    initialize,\n    resume,\n    start,')
+    helper_block = """let primedVADContext: AudioContext | null = null
+
+function createAudioContextSafe(options?: AudioContextOptions): AudioContext {
+  const AudioCtx = globalThis.AudioContext
+    ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!AudioCtx)
+    throw new Error('audio_context_unavailable')
+  try {
+    return new AudioCtx(options)
+  }
+  catch {
+    return new AudioCtx()
+  }
+}
+
+export function primeVADAudioContext(
+  options: AudioContextOptions = { sampleRate: 16000, latencyHint: 'interactive' },
+): Promise<void> {
+  if (!primedVADContext || primedVADContext.state === 'closed')
+    primedVADContext = createAudioContextSafe(options)
+  try {
+    if (primedVADContext.state !== 'running') {
+      const source = primedVADContext.createBufferSource()
+      source.buffer = primedVADContext.createBuffer(1, 1, primedVADContext.sampleRate || 16000)
+      source.connect(primedVADContext.destination)
+      source.start(0)
+      return primedVADContext.resume().catch(() => {})
+    }
+  }
+  catch { /* Audio unlock stays best-effort inside user gesture handlers. */ }
+  return Promise.resolve()
+}
+
+"""
+    normal = normal.replace(top_anchor, helper_block + top_anchor, 1)
+    normal = normal.replace(ctx_anchor, (
+        '  let audioContext = primedVADContext && primedVADContext.state !== \'closed\'\n'
+        '    ? primedVADContext\n'
+        '    : createAudioContextSafe(audioContextOptions)\n'
+        '  primedVADContext = null'), 1)
+    normal = normal.replace(init_ctx_anchor, (
+        '    if (!audioContext || audioContext.state === \'closed\') {\n'
+        '      audioContext = primedVADContext && primedVADContext.state !== \'closed\'\n'
+        '        ? primedVADContext\n'
+        '        : createAudioContextSafe(audioContextOptions)\n'
+        '      primedVADContext = null\n'
+        '    }'), 1)
+    resample_block = """      let resampleOffset = 0
+      const resamplePending: number[] = []
+      audioWorkletNode.port.onmessage = (event) => {
+        const { buffer } = event.data
+        if (!buffer || buffer.length === 0)
+          return
+        const rate = audioContext.sampleRate || 16000
+        if (rate === 16000) {
+          audioQueue?.push(new Float32Array(buffer))
+          return
+        }
+        const ratio = rate / 16000
+        while (resampleOffset < buffer.length - 1) {
+          const index = Math.floor(resampleOffset)
+          const frac = resampleOffset - index
+          const sample = buffer[index] + (buffer[index + 1] - buffer[index]) * frac
+          resamplePending.push(sample)
+          resampleOffset += ratio
+        }
+        resampleOffset -= buffer.length
+        while (resamplePending.length >= 512) {
+          audioQueue?.push(new Float32Array(resamplePending.splice(0, 512)))
+        }
+      }"""
+    normal = normal.replace(msg_anchor, resample_block, 1)
+    normal = normal.replace(resume_anchor, (
+        '      if (audioContext.state !== \'running\') {\n'
+        '        await Promise.race([audioContext.resume().catch(() => {}), new Promise(resolve => setTimeout(resolve, 2500))])\n'
+        '      }'), 1)
+    normal = normal.replace(stop_anchor, "  function resume() {\n    return audioContext?.state !== 'closed' ? audioContext.resume() : Promise.resolve()\n  }\n\n" + stop_anchor, 1)
+    normal = normal.replace('    initialize,\n    start,', '    initialize,\n    resume,\n    start,', 1)
     return normal.replace('\n', newline)
 
 
 def cloud_vad_store(source):
-    """Expose actual processed input frames, not merely an enabled switch."""
+    """Expose actual processed input frames and synchronous iOS gesture priming."""
     newline = '\r\n' if '\r\n' in source else '\n'
     normal = source.replace('\r\n', '\n')
+    import_anchor = "import { createVAD, createVADStates } from '../../../workers/vad'"
     anchor = '  const isSpeechProb = ref(0)'
-    if normal.count(anchor) != 1:
+    if normal.count(import_anchor) != 1 or normal.count(anchor) != 1:
         raise ValueError('cloud_vad_progress_anchor_requires_review')
+    normal = normal.replace(import_anchor, import_anchor + "\nimport { primeVADAudioContext } from '../../../libs/audio/vad'", 1)
     normal = normal.replace(anchor, anchor + '\n  const processedFrames = ref(0)')
     normal = normal.replace('          isSpeechProb.value = data.probability', '          processedFrames.value++\n          isSpeechProb.value = data.probability')
     normal = normal.replace('    isSpeechProb,\n', '    isSpeechProb,\n    processedFrames,\n')
-    normal = normal.replace('    init,\n    start,', '    init,\n    resume: () => manager.value?.resume() ?? Promise.resolve(),\n    start,')
+    normal = normal.replace('    init,\n    start,', '    init,\n    prime: () => primeVADAudioContext(),\n    resume: () => manager.value?.resume() ?? Promise.resolve(),\n    start,')
     return normal.replace('\n', newline)
 
 

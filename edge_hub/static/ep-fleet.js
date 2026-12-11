@@ -706,16 +706,23 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
   node('connectDirectAp').addEventListener('click', async () => {
     if (directBusy || controlFault)
       return
+    const setDirectStatus = (message) => {
+      node('pairStatus').textContent = message
+      if (node('directApStatus'))
+        node('directApStatus').textContent = message
+    }
     directBusy = true
     node('connectDirectAp').disabled = true
-    node('pairStatus').textContent = '正在透過筆電直連 EP（192.168.2.1）…'
+    setDirectStatus('正在透過筆電直連 EP（192.168.2.1）…')
     try {
       await api('direct-ap', {}, 'POST', false)
       await poll()
       showList()
-      node('pairStatus').textContent = '已透過直連模式連上 EP；請點選「開啟遙控」查看畫面。'
+      const readyMessage = '已透過直連模式連上 EP；請點選「開啟遙控」查看畫面。'
+      setDirectStatus(readyMessage)
+      node('fleetNotice').textContent = readyMessage
     }
-    catch (error) { node('pairStatus').textContent = error.message }
+    catch (error) { setDirectStatus(error.message) }
     finally {
       directBusy = false
       node('connectDirectAp').disabled = controlFault

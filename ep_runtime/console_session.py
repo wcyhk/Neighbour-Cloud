@@ -577,7 +577,7 @@ class EpSession:
             self.stage('load_runtime')
             robot_module = self.load()
             import ifaddr
-            from robomaster import config
+            from robomaster import config, conn
             self.stage('select_interface')
             try:
                 config.LOCAL_IP_STR = local_ep_ip(address, ifaddr.get_adapters())
@@ -618,7 +618,8 @@ class EpSession:
                 return connection
             candidate._wait_for_connection = require_target_connection
             self.stage('sdk_initialize')
-            if candidate.initialize(conn_type=conn_type, proto_type='udp') is not True:
+            sdk_conn_type = conn.CONNECTION_WIFI_AP if conn_type == 'ap' else conn.CONNECTION_WIFI_STA
+            if candidate.initialize(conn_type=sdk_conn_type, proto_type=conn.CONNECTION_PROTO_UDP) is not True:
                 raise RuntimeError('connection_failed')
             self.stage('read_firmware')
             version = candidate.get_version()

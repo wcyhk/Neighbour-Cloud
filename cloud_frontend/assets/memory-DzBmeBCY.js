@@ -1,0 +1,2 @@
+import{C as e,Nt as t,X as n,j as r}from"./vue.runtime.esm-bundler-BpXz90Lz.js";import{R as i}from"./components-BV6wxobW.js";import{t as a}from"./route-block-yVb9Knfw.js";var o=r({__name:`index`,setup(r){return(r,a)=>(n(),e(t(i)))}});typeof a==`function`&&a(o);var s=o;export{s as default};
+//# sourceMappingURL=memory-DzBmeBCY.js.map

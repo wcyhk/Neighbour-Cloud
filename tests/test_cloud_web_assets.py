@@ -94,3 +94,33 @@ def test_public_shell_preloads_only_verified_code_and_robot_frame_stays_same_ori
     assert b'__LOCAL_OPERATOR_TOKEN__' not in console.body
     assert b'cloud-managed-control-session' in console.body
     assert "frame-src 'self';" in console.headers['content-security-policy']
+
+
+def test_onnx_worklet_and_vad_assets_allow_wasm_and_worker_cache(tmp_path):
+    bundle(tmp_path)
+    extra = []
+    for rel, body in (
+        ('assets/onnx-3.8.1/ort-wasm-simd-threaded.jsep.mjs', b'export default {}'),
+        ('assets/onnx-3.8.1/ort-wasm-simd-threaded.jsep.wasm', b'\x00asm\x01\x00\x00\x00'),
+        ('assets/process.worklet-abc12345.js', b'registerProcessor("vad", class {})'),
+        ('assets/models/onnx-community/silero-vad/onnx/model.onnx', b'onnx-bytes'),
+    ):
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
+        extra.append({'path': rel, 'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()})
+    manifest = json.loads((tmp_path / 'CLOUD-ASSETS.json').read_text(encoding='utf-8'))
+    manifest['files'].extend(extra)
+    (tmp_path / 'CLOUD-ASSETS.json').write_text(json.dumps(manifest), encoding='utf-8')
+    assets = CloudWebAssets(tmp_path)
+    for rel in (
+        '/assets/onnx-3.8.1/ort-wasm-simd-threaded.jsep.mjs',
+        '/assets/onnx-3.8.1/ort-wasm-simd-threaded.jsep.wasm',
+        '/assets/process.worklet-abc12345.js',
+    ):
+        res = response(assets, rel)
+        assert res is not None and "'wasm-unsafe-eval'" in res.headers['content-security-policy']
+        assert "script-src 'self' blob: 'wasm-unsafe-eval'" in res.headers['content-security-policy']
+        assert res.headers['cache-control'] == 'public, max-age=3600'
+    vad = response(assets, '/assets/models/onnx-community/silero-vad/onnx/model.onnx')
+    assert vad is not None and vad.headers['cache-control'] == 'public, max-age=3600'

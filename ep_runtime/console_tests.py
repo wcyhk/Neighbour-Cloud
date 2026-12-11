@@ -1086,6 +1086,8 @@ class ConsoleTests(unittest.TestCase):
         self.assertIsNone(self.session.handle('qr-status', {})['svg_base64'])
 
     def test_direct_ap_connect_uses_ap_mode_and_requires_192_168_2_subnet(self):
+        import json
+        from robomaster import conn
         robot = self.fake_robot()
         self.session.sdk_loader = lambda: SimpleNamespace(Robot=lambda: robot)
         with self.assertRaises(ControlError) as invalid:
@@ -1096,11 +1098,14 @@ class ConsoleTests(unittest.TestCase):
                 self.session.connect('192.168.2.1', True, conn_type='ap')
             self.assertEqual(missing_wifi.exception.status, 409)
             self.assertIn('192.168.2', missing_wifi.exception.reason)
+        ap_conn_type = json.loads('{"conn_type": "ap"}')['conn_type']
         with patch('ep_runtime.console_session.local_ep_ip', return_value='192.168.2.2'):
-            status = self.session.handle('connect', {'ip': '192.168.2.1', 'confirmed': True, 'conn_type': 'ap'})
+            status = self.session.handle('connect', {'ip': '192.168.2.1', 'confirmed': True, 'conn_type': ap_conn_type})
         self.assertEqual(status['connection'], 'connected')
         self.assertEqual(status['conn_type'], 'ap')
-        robot.initialize.assert_called_once_with(conn_type='ap', proto_type='udp')
+        robot.initialize.assert_called_once()
+        self.assertIs(robot.initialize.call_args.kwargs['conn_type'], conn.CONNECTION_WIFI_AP)
+        self.assertIs(robot.initialize.call_args.kwargs['proto_type'], conn.CONNECTION_PROTO_UDP)
 
 
 if __name__ == '__main__':

@@ -93,4 +93,7 @@ def test_robot_console_exposes_offline_download_prompt_and_autostart_cmd_files()
         body = served.body.decode('utf-8')
         assert '--register-only' in body and 'WScript.Shell' in body
     cloud_robots = assets.response('/cloud/robots', storage_acceptance=False, client_id='public')
-    assert cloud_robots.status_code == 200 and '<details id="directApBox" hidden' in cloud_robots.body.decode('utf-8')
+    robots_html = cloud_robots.body.decode('utf-8')
+    assert cloud_robots.status_code == 200 and '<details id="directApBox" class="pair-options">' in robots_html
+    assert 'id="connectDirectAp"' in robots_html and 'id="directApStatus"' in robots_html
+    assert '<details id="directApBox" hidden' not in robots_html

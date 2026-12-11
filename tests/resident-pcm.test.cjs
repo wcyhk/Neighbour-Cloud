@@ -70,3 +70,12 @@ test('voice timings include VAD-to-ASR wait, deduplicate marks and transmit no t
   assert.deepEqual(body,{marks:{first_text:800}})
  } finally {global.fetch=original}
 })
+
+test('locked audio context fails cleanly after resume timeout instead of hanging',async()=>{
+ const {ResidentPcm}=await modulePromise
+ const lockedCtx={state:'suspended',currentTime:0,destination:{},async resume(){return new Promise(()=>{})},async close(){},createBuffer(){return {duration:0,getChannelData:()=>new Float32Array(0)}},createBufferSource(){return {connect(){},disconnect(){},start(){},stop(){}}}}
+ let failures=0,calls=0
+ const player=new ResidentPcm({context:lockedCtx,wait:async()=>{},failed:()=>failures++,fetcher:async()=>{calls++;return new Response('data: {"done":true}\n\n')}})
+ player.write('你好');player.end();await player.chain
+ assert.equal(failures,1);assert.equal(calls,0)
+})
