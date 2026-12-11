@@ -215,3 +215,45 @@ def test_memory_initialization_failure_closes_injected_connection(tmp_path):
     with pytest.raises(sqlite3.OperationalError):
         store.items()
     assert closed == [True]
+
+
+def test_database_profile_reconnects_stale_connection_and_preserves_readonly_pragma(prepared, monkeypatch):
+    profile, _, settings, _, calls = prepared
+    sessions = []
+    error_type = sqlite3.OperationalError
+
+    class FakeSession:
+        def __init__(self, idx):
+            self.idx = idx
+            self.in_transaction = False
+            self.closed = False
+            self.pragmas = []
+
+        def execute(self, sql, *args):
+            if sql == 'PRAGMA query_only=ON':
+                self.pragmas.append(sql)
+                return SimpleNamespace(description=None, lastrowid=None, rowcount=0,
+                                       fetchone=lambda: None, fetchall=lambda: [], fetchmany=lambda n=128: [], close=lambda: None)
+            if self.idx == 0:
+                raise error_type('Hrana: stream not found')
+            return SimpleNamespace(description=[('n',)], lastrowid=None, rowcount=1,
+                                   fetchone=lambda: (99,), fetchall=lambda: [(99,)], fetchmany=lambda n=128: [(99,)], close=lambda: None)
+
+        def close(self):
+            self.closed = True
+
+    def fake_connect(*args, **kwargs):
+        sess = FakeSession(len(sessions))
+        sessions.append(sess)
+        return sess
+
+    monkeypatch.setattr(profile, '_driver_loader', lambda: SimpleNamespace(Error=error_type, connect=fake_connect))
+    conn = profile.connect((settings / 'cloud-usage.sqlite3').as_uri() + '?mode=ro', uri=True)
+    try:
+        assert sessions[0].pragmas == ['PRAGMA query_only=ON']
+        assert conn.execute('SELECT 99').fetchone() == (99,)
+        assert len(sessions) == 2
+        assert sessions[0].closed is True
+        assert sessions[1].pragmas == ['PRAGMA query_only=ON']
+    finally:
+        conn.close()

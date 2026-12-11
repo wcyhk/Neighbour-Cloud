@@ -186,15 +186,33 @@ class DatabaseProfile:
             if not isinstance(driver.Error, type) or not issubclass(driver.Error, Exception):
                 raise TypeError('invalid_cloud_database_driver')
             errors = (*errors, driver.Error)
-            raw = driver.connect(self._bindings[role], timeout=timeout,
-                                 _check_same_thread=check_same_thread, auth_token=key)
-            connection = Connection(raw, driver.Error)
-            # Real Turso rejects PRAGMA query_only. V2 uses a separately minted
-            # provider-enforced read-only token, never falls back to the writer.
-            # V1 remains supported for previous explicitly provisioned profiles.
-            if read_only and not self._server_read_only:
-                connection.execute('PRAGMA query_only=ON')
-            return connection
+
+            def open_raw(initial_key=None):
+                token = initial_key
+                if token is None:
+                    raw_secret = loader()
+                    if (not isinstance(raw_secret, bytes) or not 16 <= len(raw_secret) <= 4096
+                            or not raw_secret.isascii() or any(value <= 32 or value == 127 for value in raw_secret)):
+                        raise ValueError('cloud_database_credential_unavailable')
+                    token = raw_secret.decode('ascii')
+                fresh = None
+                try:
+                    fresh = driver.connect(self._bindings[role], timeout=timeout,
+                                           _check_same_thread=check_same_thread, auth_token=token)
+                    # Real Turso rejects PRAGMA query_only. V2 uses a separately minted
+                    # provider-enforced read-only token, never falls back to the writer.
+                    # V1 remains supported for previous explicitly provisioned profiles.
+                    if read_only and not self._server_read_only:
+                        fresh.execute('PRAGMA query_only=ON')
+                    return fresh
+                except BaseException:
+                    if fresh is not None:
+                        with suppress(*errors):
+                            fresh.close()
+                    raise
+
+            raw = open_raw(initial_key=key)
+            return Connection(raw, driver.Error, reconnect=open_raw)
         except errors:
             if raw is not None:
                 with suppress(*errors):

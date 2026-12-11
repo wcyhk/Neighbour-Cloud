@@ -626,8 +626,8 @@
     },
     {
       "path": "deploy/cloud/database_profile.py",
-      "bytes": 10172,
-      "sha256": "5611ba93a19680842e74ed14638a05faa249188298cbbf16d3db83b6b6eae227"
+      "bytes": 11044,
+      "sha256": "d9f00f8dc9a098588ed6a8735edf1db9c641a33f644b68c76f6afe8922ba009f"
     },
     {
       "path": "deploy/cloud/deletion_ledger.py",
@@ -691,8 +691,8 @@
     },
     {
       "path": "deploy/cloud/libsql_connection.py",
-      "bytes": 5002,
-      "sha256": "6bc6b451b9665a1945878df93fe04f1d0931fe2a97fd71cd13a9d9fcaeae3617"
+      "bytes": 9771,
+      "sha256": "bdc3cc7719f95360a1ccdf838d08d21ba74a10d5a75d930c818da0987669692d"
     },
     {
       "path": "deploy/cloud/licenses/pixi-6.5.10-MIT.txt",
@@ -846,8 +846,8 @@
     },
     {
       "path": "deploy/cloud/rollout.py",
-      "bytes": 9191,
-      "sha256": "96a764d16dee6e9fdce093e557816c63e9736c81f1fd56285feb1780ba68003a"
+      "bytes": 9192,
+      "sha256": "cdf10f4cb045f03b807ada9b3dae5d93c75363243e4284e3044412869c9b6254"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",
