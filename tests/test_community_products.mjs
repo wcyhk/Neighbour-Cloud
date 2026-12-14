@@ -61,7 +61,7 @@ test('import needs no browser globals; products are original mesh illustrations 
   assert.equal(product.element.children[1].textContent,'感測器概念')
   assert.ok(product.element.children[2].textContent.includes('未來發展'))
   product.setSystem('hephaestus')
-  assert.ok(product.element.children[2].textContent.includes('仍待實機驗收'))
+  assert.ok(product.element.children[2].textContent.includes('已檢收'))
   product.setSystem('<img src=x onerror=alert(1)>')
   assert.equal(product.element.dataset.system,'eleuthia')
   product.destroy()

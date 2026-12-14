@@ -8,12 +8,12 @@ export function createCommunityState(publish = () => {}) {
     systems = {
       minerva: entry('loading', '正在核對服務連接與存取'),
       hades: entry('ready', '啟動保護已備妥；不會重送對話'),
-      hephaestus: entry('offline', '機械人待現場連接；不會自行連機'),
-      poseidon: entry('offline', '水務回報待載入；影像辨識待實景驗收'),
-      demeter: entry('offline', '環境回報待載入；巡查待實景驗收'),
-      artemis: entry('planned', '動物及社區生態服務屬未來發展'),
+      hephaestus: entry('ready', '機械人控制台與直連功能已就緒；需手動連接機體'),
+      poseidon: entry('planned', '水務觀察與影像辨識屬未來規劃'),
+      demeter: entry('planned', '社區環境巡查辨識屬未來規劃'),
+      artemis: entry('planned', '動物及社區生態服務屬未來規劃'),
       eleuthia: entry('loading', '正在準備數字人與輸入'),
-      aether: entry('offline', '煙火線索待現場核實；空氣感測屬規劃'),
+      aether: entry('planned', '煙霧與空氣觀察屬未來規劃'),
       apollo: entry('loading', '正在讀取對話、知識與記憶設定'),
     }
     emit()
@@ -60,14 +60,9 @@ export function createCommunityState(publish = () => {}) {
     const target = key === 'services' ? 'eleuthia' : key === 'robots' ? 'hephaestus' : 'apollo'
     if (state === 'repairing') { repair(target, 'retrying'); return }
     if (['loaded', 'failed'].includes(state) && repairing.has(target)) repair(target, state === 'failed' ? 'unavailable' : 'retried')
-    if (key === 'services') {
-      for (const name of ['poseidon', 'demeter']) systems[name] = entry(state === 'failed' ? 'error' : 'offline',
-        state === 'failed' ? '回報程式未能預載；開啟時可再試' : state === 'loaded'
-          ? '回報程式已預載；巡查影像仍待現場驗收' : '正在預載回報程式；不會啟動巡查')
-    }
-    if (key === 'robots') systems.hephaestus = entry(state === 'failed' ? 'error' : 'offline',
+    if (key === 'robots') systems.hephaestus = entry(state === 'failed' ? 'error' : state === 'loaded' ? 'ready' : 'loading',
       state === 'failed' ? '控制台程式未能預載；不影響居民對話' : state === 'loaded'
-        ? '控制台程式已預載；機械人待現場連接' : '正在預載程式；不會自行連接機械人')
+        ? '機械人控制台與直連功能已就緒；需手動連接機體' : '正在預載控制台程式；不會自行連機')
     emit()
   }
   function fail(key = 'minerva') { repair(key, 'unavailable') }

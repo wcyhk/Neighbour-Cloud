@@ -8,8 +8,8 @@ test('readiness never invents hardware or future functions', async () => {
   model.checks({ interface:'ready',runtime:'ready',avatar:'ready',input:'ready' })
   assert.equal(model.snapshot().eleuthia.state, 'ready')
   assert.equal(model.snapshot().apollo.state, 'ready')
-  assert.equal(model.snapshot().artemis.state, 'planned')
-  for (const key of ['hephaestus', 'poseidon', 'demeter', 'aether']) assert.equal(model.snapshot()[key].state, 'offline')
+  assert.equal(model.snapshot().hephaestus.state, 'ready')
+  for (const key of ['poseidon', 'demeter', 'artemis', 'aether']) assert.equal(model.snapshot()[key].state, 'planned')
 })
 test('repairing awaits evidence, and microphone failure keeps text functions available', async () => {
   const { createCommunityState } = await modulePromise, model = createCommunityState()
@@ -26,7 +26,7 @@ test('repairing awaits evidence, and microphone failure keeps text functions ava
 test('failure remains isolated and a new launch clears stale evidence', async () => {
   const { createCommunityState } = await modulePromise, model = createCommunityState()
   model.module('robots', 'repairing'); model.module('robots', 'loaded')
-  assert.equal(model.snapshot().hephaestus.state, 'offline')
+  assert.equal(model.snapshot().hephaestus.state, 'ready')
   model.repair('minerva', 'retrying'); model.fail('minerva')
   assert.equal(model.snapshot().minerva.state, 'error')
   assert.equal(model.snapshot().hades.state, 'error')

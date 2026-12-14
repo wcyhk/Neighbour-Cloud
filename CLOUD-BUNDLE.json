@@ -856,8 +856,8 @@
     },
     {
       "path": "deploy/cloud/rollout.py",
-      "bytes": 9202,
-      "sha256": "66bf9ae79f7dcc71bbcdf33ae6105ceb4653e3af712cf59a7c3168ad74fe65cc"
+      "bytes": 9192,
+      "sha256": "beafc90c782677b85fce32201b386b831b84ae6c32d3c4968ae4542bf96e3279"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",
@@ -1011,18 +1011,18 @@
     },
     {
       "path": "deploy/cloud/web/community-introduction.html",
-      "bytes": 6637,
-      "sha256": "7261f92daa1e113d98193f1656b8c038370e5d16743ae54677c65df57c7c9fec"
+      "bytes": 6605,
+      "sha256": "80ef188ecd23c5d42bb1d622a4cdd0bed076af93888cc1c8ae85960efd922e70"
     },
     {
       "path": "deploy/cloud/web/community-products.js",
-      "bytes": 17381,
-      "sha256": "84d6d43c9f69ced9b4c9201c773c6aac83bdfdd75b3d686698c6c7e269805249"
+      "bytes": 17424,
+      "sha256": "5f4663d38094f0a973d4e83a9b2507d4b2e0198640ff621adb6786a2ab018701"
     },
     {
       "path": "deploy/cloud/web/community-state.js",
-      "bytes": 5042,
-      "sha256": "b86eee495875a8bb231f8981932ab3cac71b6b73a5a75ed5b3ceab5ed67b5e56"
+      "bytes": 4709,
+      "sha256": "71f52ed70bdef912b83a7a7282f8f816725de75f2b8e1b44915813c68ea127d2"
     },
     {
       "path": "deploy/cloud/web/community-systems.css",
@@ -1031,8 +1031,8 @@
     },
     {
       "path": "deploy/cloud/web/community-systems.js",
-      "bytes": 19346,
-      "sha256": "8802081b76ad81cb93d037c95e4698a42c61fe0172d6ad22b5d23e7f380627b6"
+      "bytes": 19381,
+      "sha256": "f77790803654620125547d56db16342eac3cfeb323aa4402607f3f652dc34306"
     },
     {
       "path": "deploy/cloud/web/frame-entry.js",

@@ -32,12 +32,12 @@ let sequence = 0
 const EXPLANATIONS = Object.freeze({
   minerva: ['讓合適的人收到訊息、接手工作及安全操作。', '職員登入、工作提示及軟件保護已有；實機停止效果待現場核實。'],
   hades: ['把出錯部分分開處理，在保留資料的前提下嘗試安全重連。', '已有有限次數重試及備份復原流程；不會清除資料、用量或自行重送對話。'],
-  hephaestus: ['機械人、巡查工作與數字人角色模型的協作工坊。', '管理及離機規劃已有；S1 接入、真實定位及自主行車待現場驗收。'],
-  poseidon: ['從居民回報及現場線索，了解哪裏需要處理漏水或積水。', '居民回報流程已有；影像判斷須由職員核實，準確度待實景測試。'],
-  demeter: ['整理垃圾、清潔與公共地方異常，讓需要更早被看見。', '回報流程已有；巡查辨識仍待實景驗收。'],
-  artemis: ['為動物受困、寵物與社區生態需要預留的服務分工。', '未來發展：專門動物服務尚未實裝。'],
+  hephaestus: ['機械人、巡查工作與數字人角色模型的協作工坊。', '已檢收：機械人控制台、熱點直連遙控及角色模型管理均已就緒；需由職員現場手動連機。'],
+  poseidon: ['從居民回報及現場線索，了解哪裏需要處理漏水或積水。', '規劃中：專門水務觀察與影像辨識尚未實裝。'],
+  demeter: ['整理垃圾、清潔與公共地方異常，讓需要更早被看見。', '規劃中：社區環境巡查辨識尚未實裝。'],
+  artemis: ['為動物受困、寵物與社區生態需要預留的服務分工。', '規劃中：專門動物及生態服務尚未實裝。'],
   eleuthia: ['親切聆聽居民，了解生活與情緒需要，協助職員及早跟進。', '對話、初步支援及關懷分流已有；並非醫療診斷，實際支援由職員跟進。'],
-  aether: ['整理煙霧及火警候選線索，交給職員核實。', '影像辨識待實景驗收；空氣感測器屬未來發展，不能代替消防設備。'],
+  aether: ['整理煙霧及火警候選線索，交給職員核實。', '規劃中：煙霧辨識與空氣感測尚未實裝，不能代替消防設備。'],
   apollo: ['把屋苑知識、搜尋與記憶連起來，讓對話前後相連。', '已有查詢、本輪上下文及明確長期記憶；沿用原有保存與交接規則。'],
 })
 
@@ -166,7 +166,7 @@ export function mountCommunitySystems(host, { compact = false, label = '鄰伴 �
       overview(COMMUNITY_SYSTEMS[next].id)
       refs.get(COMMUNITY_SYSTEMS[next].id).select.focus()
     })
-    refs.set(system.id, { node, line, statusText, mark, detail, select, state: system.id === 'artemis' ? 'planned' : 'loading' })
+    refs.set(system.id, { node, line, statusText, mark, detail, select, state: ['poseidon', 'demeter', 'artemis', 'aether'].includes(system.id) ? 'planned' : 'loading' })
   }
   const overviewPanel = append(document, scene, 'div', 'community-system-overview')
   overviewPanel.hidden = true
@@ -184,7 +184,7 @@ export function mountCommunitySystems(host, { compact = false, label = '鄰伴 �
   back.type = 'button'
   back.addEventListener('click', () => orbit())
   const legend = append(document, root, 'p', 'community-systems-legend')
-  for (const [state, text] of [['ready', '就緒'], ['loading', '處理中'], ['error', '異常'], ['repairing', '修復中'], ['planned', '規劃／待驗收']]) {
+  for (const [state, text] of [['ready', '就緒'], ['loading', '處理中'], ['error', '需處理'], ['repairing', '修復中'], ['planned', '規劃中']]) {
     const item = append(document, legend, 'span', '')
     item.dataset.state = state
     append(document, item, 'i', '')?.setAttribute('aria-hidden', 'true')
