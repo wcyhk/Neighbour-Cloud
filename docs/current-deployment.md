@@ -4,7 +4,7 @@
 
 - 正式入口：[鄰伴智慧社區平台](https://neighbour-yuenhk-live.onrender.com/)（短網址入口：`https://wcy.hk/neighbour/`）
 - 公開原始碼庫：[wcyhk/Neighbour-Cloud](https://github.com/wcyhk/Neighbour-Cloud)
-- 最近程式部署：2026-12-14，`314ecf8c63fccc3d2d46723676230c787e291651`（`community-status-20261214-barrier53`，Deploy `dep-dcfjvr5g1s2s73as44b0`，實例 `srv-dbii3qijnfac73cgabd0-xhvbk`）
+- 最近程式部署：2026-12-15，`5a369907387f8f2dd5f7846d809e3bbe26b59999`（`robomaster-pc-hud-20261215-barrier54`，Deploy `dep-dcg9gf4ipgvc73ervh90`，實例 `srv-dbii3qijnfac73cgabd0-5vzct`）
 - 最近功能更新：
   - 公開 GitHub 原始碼庫（`wcyhk/Neighbour-Cloud`）與 `https://wcy.hk/neighbour/` 入口跳轉；
   - 自然情境動作與掌心朝向校準（`barrier46`）；
@@ -14,14 +14,15 @@
   - 加入可攜式開機自動啟動 `START-ROBOT-CONSOLE.cmd`／`START-ROBOT-REMOTE.cmd`（寫入 Windows 開機最小化捷徑並打包至雲端）與 `/cloud/robot-assets/START-ROBOT-*.cmd` 附件下載，並於機械人控制台離線／`ERR_NGROK_3200`（轉譯為 HTTP `503 robot_bridge_offline`）時顯示下載與執行指引（`barrier50`）；
   - 修復首次點擊「開始語音傾談」1 秒內誤判為 `waiting` 並加入 VAD 啟動寬限與自動 `resumeVAD`（`frontend128`，970 項資產）、微調軟聲能量閘門（`rms >= 0.0025`、`peak >= 0.010`）及 Whisper 短句過濾門檻（`0.85 / (0.72 & -1.2)`，保留全部幻覺過濾），並加入熱點直連 EP（`192.168.2.1`／`ap` 模式）（`barrier51`）；
   - 補全 **iPhone / iPad Safari 語音輸入與輸出支援**（為 `/assets/onnx-3.8.1/` 與 AudioWorklet JS 加入 `'wasm-unsafe-eval'`＋`blob:` CSP 及 `public, max-age=3600` 快取、點擊同步解鎖 `AudioContext` 與 `navigator.audioSession`、`ResidentPcm.resume()` 2.5 秒逾時保護、點擊即時預啟動 VAD `AudioContext` 並將 `48 kHz`/`44.1 kHz` 自動重採樣至 `16 kHz`，`frontend129` 970 項資產），並開放正式版管理工作台 `/cloud/robots` 直接顯示 **「直接連線 EP（熱點直連 192.168.2.1）」** 與經 `deploy/cloud/robot_proxy.py` 轉發至本機控制台（`barrier52`）；
-  - 更新載入畫面與「認識鄰伴」九大協助子功能狀態（`barrier53`）：將已檢收的 **赫淮斯托斯（HEPHAESTUS／機械工坊）** 轉為 **「已就緒」**（控制台與熱點直連遙控已就緒、仍須現場手動連機），並將 **波塞頓（POSEIDON）**、**得墨忒耳（DEMETER）**、**埃涅特（AETHER）** 與 **阿耳忒彌斯（ARTEMIS）** 統一標示為 **「規劃中」**（共 5 項已就緒＋4 項規劃中）。
+  - 更新載入畫面與「認識鄰伴」九大協助子功能狀態（`barrier53`）：將已檢收的 **赫淮斯托斯（HEPHAESTUS／機械工坊）** 轉為 **「已就緒」**（控制台與熱點直連遙控已就緒、仍須現場手動連機），並將 **波塞頓（POSEIDON）**、**得墨忒耳（DEMETER）**、**埃涅特（AETHER）** 與 **阿耳忒彌斯（ARTEMIS）** 統一標示為 **「規劃中」**（共 5 項已就緒＋4 項規劃中）；
+  - 升級 EP 遙控駕駛介面為 **機甲大師電腦版全螢幕戰術 HUD（`barrier54`）**：點擊「開啟遙控」／「分割監看」自動進入全螢幕（維持滿版即時影像＋透明疊層 HUD）、滑鼠移至螢幕四邊（外圍 22%）可連續轉動雲台（回中央死區／移離即停，並於 `ep_runtime/console_session.py` 回傳即時 `gimbal_angles`）、實體鍵盤排列 `W/A/S/D`＋方向鍵移動、`Q/E` 左右轉向、`G` 切換自由雲台／跟隨、`1-4` 切換速度檔位、`F`／「按住發射激光」觸發安全紅外線激光（僅 `/infrared-warning`＋綠燈＋警告音，放開即停、絕不發射水晶彈），以及 `Space` 緊急停止。
 - 主機：Render Free、Singapore、單實例（`autoDeploy: no`）；資料：Turso Free。
 - 本次說明文件更新不觸發 Render 重新部署，亦不更改任何線上運行程式或設定。
 
 ## 已核對甚麼？
 
-- 完整 5 項隔離驗收門檻通過：889 項後端 pytest、156 項 Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與 36 題廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 53 項 `ep_runtime.console_tests` 單元測試通過。
-- 線上正式 HTTPS 入口與 32 項核心／入口／機械人控制資產（含 `frontend129` 入口資產、`community-state.js` 5 項就緒＋4 項規劃中、已開放 `#directApBox` / `#connectDirectAp` 之 `/cloud/robots`、`/assets/onnx-3.8.1/` `'wasm-unsafe-eval'` CSP 與 `max-age=3600` 快取，以及 `/cloud/robot-assets/START-ROBOT-*.cmd` 下載）逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
+- 完整 5 項隔離驗收門檻通過：889 項後端 pytest、156 項 Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與 36 題廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 24 項 `tests/ep-fleet.test.cjs` 及 53 項 `ep_runtime.console_tests` 單元測試通過。
+- 線上正式 HTTPS 入口與 33 項核心／入口／機械人控制資產（含 `frontend129` 入口資產、機甲大師電腦版戰術 HUD `/cloud/robots`／`ep-fleet.js`／`ep-fleet.css`、`directApBox` / `connectDirectAp`、`/assets/onnx-3.8.1/` `'wasm-unsafe-eval'` CSP 與 `max-age=3600` 快取，以及 `/cloud/robot-assets/START-ROBOT-*.cmd` 下載）逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
 - 實測線上廣東話 TTS（Azure 曉曼 F0 `HTTP 200` 25 段 `87,360` bytes PCM + `done: true`）與 ASR（Cloudflare Whisper `HTTP 200`）正常運作。
 - Turso 全 13 項雜湊（含 `cloud_presentation` `revision 27`、`microphone_enabled: false` 與 `MB842_count: 1`）審批前後完全一致，歷史用量配額沒有減少。
 
