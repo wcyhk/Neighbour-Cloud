@@ -181,8 +181,8 @@
     },
     {
       "path": "airi_overlay/cloud-gestures.ts",
-      "bytes": 5326,
-      "sha256": "8e35781ad4dacfb353e45c665397490c296dd58937b95851db341fddb14eb63e"
+      "bytes": 5402,
+      "sha256": "403018625879dc8b6aab47275745920451030f277a0fb1d9a46aac6f7d7c5f7f"
     },
     {
       "path": "airi_overlay/cloud-model-gallery.json",
@@ -246,8 +246,8 @@
     },
     {
       "path": "airi_overlay/cloud-vrm-gestures.ts",
-      "bytes": 10009,
-      "sha256": "e08e8371634993ec16f67e438a54e27b5821851d368d5d77ed32d7ebbe7cc48b"
+      "bytes": 10086,
+      "sha256": "1111f63063d78da4d54a68463cb25c454f32d41fbce15e2f2b43796a7e440f8e"
     },
     {
       "path": "airi_overlay/embedded-settings.ts",
@@ -461,8 +461,8 @@
     },
     {
       "path": "airi_overlay/resident-gestures.js",
-      "bytes": 15214,
-      "sha256": "fbd787cd318d5a22c456845cd07bf343d12449ddb7e1da14764100d1311b81a8"
+      "bytes": 16621,
+      "sha256": "76a6dc79206db9d7585c15b70db54f98efb2ba55c59c3afa1cda9c4280417338"
     },
     {
       "path": "airi_overlay/resident-hand.js",
@@ -856,8 +856,8 @@
     },
     {
       "path": "deploy/cloud/rollout.py",
-      "bytes": 9192,
-      "sha256": "7e22faac26411e2960ce3d85dca06304b6e8f29b9a352a311f553445ef34bfd5"
+      "bytes": 9191,
+      "sha256": "d2602a2a40dc16f294f842c7f477fac7dffb0b67c1e89b3553059e492f3687c3"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",

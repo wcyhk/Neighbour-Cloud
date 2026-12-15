@@ -1,7 +1,7 @@
 import type { MotionManagerPlugin } from './composables/live2d/motion-manager'
 
 import { readResidentGaze, ResidentGazeFilter } from './resident-gaze-state.js'
-import { continuousWelcomeLive2d, createResidentMotionDirector, gestureOffsets, live2dGestureOffsets, residentAmbientOffsets } from './resident-gestures.js'
+import { continuousWelcomeLive2d, createResidentMotionDirector, gestureOffsets, isMascotLedMode, live2dGestureOffsets, residentAmbientOffsets } from './resident-gestures.js'
 
 export function residentGesturePlugin(): MotionManagerPlugin {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -32,12 +32,13 @@ export function residentGesturePlugin(): MotionManagerPlugin {
     if (document.hidden || reduced.matches)
       gazeFilter.reset()
     const gaze = !document.hidden && !reduced.matches ? gazeFilter.update(readResidentGaze(performance.now()), performance.now()) : undefined
-    const plan = director.update(now, gesture, !!gaze)
+    const mascot = isMascotLedMode()
+    const plan = director.update(now, gesture, !!gaze, mascot)
     const welcome = document.body?.dataset?.cloudView === 'resident' && !document.hidden && !reduced.matches
       ? continuousWelcomeLive2d(now, plan.kind === 'care', plan)
       : undefined
     const limbs = welcome ? { ...(offsets ? live2dGestureOffsets(gesture, performance.now()) : undefined), ...welcome } : offsets ? live2dGestureOffsets(gesture, performance.now()) : undefined
-    const ambient = welcome ? residentAmbientOffsets(now, plan.kind, !!gaze) : undefined
+    const ambient = welcome ? residentAmbientOffsets(now, plan.kind, !!gaze, mascot, plan) : undefined
     for (const [name, previous] of poses) {
       if (Math.abs(ctx.model.getParameterValueById(name) - previous.after) < 1e-6)
         ctx.model.setParameterValueById(name, previous.before)

@@ -10,6 +10,21 @@ function phrase(kind, action, side, elapsed, length) {
   const amount = ease(Math.min(elapsed / 650, (length - elapsed) / 850))
   return { kind, action: amount > 0 ? action : 'rest', side, amount, sway: Math.sin(elapsed / 210) }
 }
+/** Mascot waving applies only in resident narrow/stretched LED display mode. */
+export function isMascotLedMode() {
+  if (globalThis.document?.body?.dataset?.cloudView !== 'resident')
+    return false
+  const width = globalThis.innerWidth
+  const height = globalThis.innerHeight
+  if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 && width / height <= 0.4)
+    return true
+  try {
+    return Boolean(globalThis.parent && globalThis.parent !== globalThis && globalThis.parent.document?.body?.hasAttribute?.('data-led-stretch'))
+  }
+  catch {
+    return false
+  }
+}
 /** One lightweight director per model. Stores kinds/timestamps, never dialogue. */
 export function createResidentMotionDirector() {
   let epoch
@@ -18,7 +33,7 @@ export function createResidentMotionDirector() {
   let lastInteraction = -Infinity
   let careUntil = -Infinity
   return {
-    update(now, gesture, hasGaze = false) {
+    update(now, gesture, hasGaze = false, mascot = false) {
       if (epoch === undefined)
         epoch = now
       const valid = gesture && durations[gesture.kind] && Number.isFinite(gesture.start) && now >= gesture.start
@@ -59,6 +74,14 @@ export function createResidentMotionDirector() {
       // Short initial hello, then mostly quiet. Invitation times vary, with a
       // dominant hand rather than a perpetual left/right metronome.
       const age = now - epoch
+      if (mascot) {
+        const half = Math.floor(age / 3700)
+        const local = age % 3700
+        const mascotSide = half % 2 === 0 ? 'right' : 'left'
+        if (local < 3400)
+          return phrase('idle', 'wave', mascotSide, local, 3400)
+        return quiet(kind)
+      }
       if (age < 3600 && lastInteraction === -Infinity)
         return phrase('greeting', 'wave', 'right', age, 3600)
       if (hasGaze || now - lastInteraction < 18000)
@@ -135,11 +158,27 @@ export function continuousWelcomeLive2d(now, gentle = false, plan) {
     ParamShoulderR: right * 0.14,
   }
 }
-/** Small varied head/body motions, independent of waves, lips and saved pose. */
-export function residentAmbientOffsets(now, kind = 'idle', hasGaze = false) {
+/**
+ * Small varied head/body motions, independent of waves, lips and saved pose.
+ * @param {number} now
+ * @param {string} [kind]
+ * @param {boolean} [hasGaze]
+ * @param {boolean} [mascot]
+ * @param {{action?:string,side?:string,amount?:number}|undefined} [plan]
+ */
+export function residentAmbientOffsets(now, kind = 'idle', hasGaze = false, mascot = false, plan) {
   if (!Number.isFinite(now) || now < 0)
     return undefined
   const phase = now / 24000 * 2 * Math.PI
+  if (mascot && kind !== 'care' && plan?.action === 'wave') {
+    const turn = (plan.side === 'left' ? -1 : 1) * (plan.amount || 0)
+    return {
+      x: hasGaze ? 0 : turn * 14,
+      y: Math.sin(phase * 2 + 0.4) * 1.8 + 1.5 * (plan.amount || 0),
+      z: turn * 4.5,
+      body: turn * 5.5,
+    }
+  }
   const strength = kind === 'care' ? 0.38 : kind === 'idle' ? 1 : 0.55
   return {
     x: hasGaze ? 0 : Math.sin(phase) * 2.8 * strength,

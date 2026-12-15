@@ -19,3 +19,28 @@ test('explanations use brief presenting gestures and pauses, without greeting wa
  for(let t=4000;t<40000;t+=16){const p=d.update(t,{kind:'explain',start:4000,duration:3600,continuous:true},true);seen.add(p.action);assert.notEqual(p.action,'wave');const b=continuousWelcomeBody(t,false,'0',p);assert.ok(Object.values(b).flat().every(x=>Number.isFinite(x)&&Math.abs(x)<=150));if(prev)assert.ok(Math.max(...Object.keys(b).flatMap(k=>b[k].map((x,i)=>Math.abs(x-prev[k][i]))))<8,'no limb snaps');prev=b}
  assert.ok(seen.has('rest')&&seen.has('offer')&&seen.has('beat'))
 })
+test('LED mascot mode continuously alternates left/right greeting waves when idle, while staying calm during care and listen',async()=>{
+ const {createResidentMotionDirector,continuousWelcomeBody,residentAmbientOffsets}=await load()
+ const d=createResidentMotionDirector()
+ let rightWaves=0,leftWaves=0,prev
+ const turnXs=[]
+ for(let t=0;t<30000;t+=16){
+  const p=d.update(t,undefined,false,true)
+  if(p.action==='wave'){
+   if(p.side==='right')rightWaves++
+   if(p.side==='left')leftWaves++
+   const amb=residentAmbientOffsets(t,'idle',false,true,p)
+   turnXs.push(amb.x)
+   assert.equal(residentAmbientOffsets(t,'idle',true,true,p).x,0,'direct gaze centers head x')
+  }
+  const b=continuousWelcomeBody(t,false,'0',p)
+  assert.ok(b.rightUpperArm[2]<=5&&b.leftUpperArm[2]>=-5,'never raises both arms over head')
+  if(prev)assert.ok(Math.max(...Object.keys(b).flatMap(k=>b[k].map((x,i)=>Math.abs(x-prev[k][i]))))<8,'smooth mascot waving')
+  prev=b
+ }
+ assert.ok(rightWaves>200&&leftWaves>200,'alternates left and right mascot waving continuously')
+ assert.ok(Math.min(...turnXs)<-8&&Math.max(...turnXs)>8,'turns toward both sides')
+ assert.equal(d.update(30100,{kind:'listen',start:30050,duration:1700,continuous:true},true,true).action,'rest')
+ assert.equal(d.update(32000,{kind:'care',start:32000,duration:3300,continuous:true},false,true).kind,'care')
+ assert.equal(d.update(36000,undefined,false,true).action,'rest')
+})

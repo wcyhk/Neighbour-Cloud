@@ -83,3 +83,21 @@ test('2x LED close-up centres an off-centre Live2D head instead of a wide lower-
   assert.deepEqual(model.internalModel.settings.json,{})
  }finally{Object.assign(global,previous)}
 })
+
+test('isMascotLedMode detects narrow portrait and stretched LED displays only, never phones desktop or staff',async()=>{
+ const {isMascotLedMode}=await load('airi_overlay/resident-gestures.js')
+ const previous={document:global.document,innerWidth:global.innerWidth,innerHeight:global.innerHeight,parent:global.parent}
+ try{
+  global.document={body:{dataset:{cloudView:'resident'}}}
+  global.parent=global
+  for(const [w,h,expected] of [[256,768,true],[360,1080,true],[288,864,true],[390,844,false],[768,1024,false],[1280,720,false]]){
+   global.innerWidth=w;global.innerHeight=h
+   assert.equal(isMascotLedMode(),expected,`${w}x${h}`)
+  }
+  global.innerWidth=1920;global.innerHeight=1080
+  global.parent={document:{body:{hasAttribute:name=>name==='data-led-stretch'}}}
+  assert.equal(isMascotLedMode(),true,'parent stretch attribute enables mascot wave for custom ratios')
+  global.document.body.dataset.cloudView='settings'
+  assert.equal(isMascotLedMode(),false,'staff settings never enables mascot wave')
+ }finally{Object.assign(global,previous)}
+})
