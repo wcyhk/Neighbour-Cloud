@@ -241,6 +241,7 @@ class EpSession:
                 'drive_mode': self.drive_mode, 'requested_drive_mode': 'chassis_lead',
                 'pairing_diagnostics': dict(self.pair_diagnostics), 'qr_revision': self.qr_revision,
                 'follow_enabled': self.follow_enabled, 'speed_level': self.speed_level,
+                'gimbal_angles': list(self.gimbal_angles) if self.gimbal_angles and time.monotonic() - self.gimbal_angles_at < .5 else None,
                 'idle_hold_enabled': False, 'idle_stop_error': self.idle_stop_error,
                 'stop_delivery_scope': 'wheel_zero_protocol_reply_not_physical_stop',
                 'chassis_motion_allowed': self.grounded(),
@@ -378,7 +379,8 @@ class EpSession:
         self.gimbal_sequence = payload['seq']
         self.gimbal_until = time.monotonic() + max(0, (300 - max(0, age)) / 1000)
         self.gimbal_target_angles = (payload['pitch'], payload['yaw'])
-        return {'accepted': True}
+        return {'accepted': True,
+                'gimbal_angles': list(self.gimbal_angles) if self.gimbal_angles and time.monotonic() - self.gimbal_angles_at < .5 else None}
 
     def stop_gimbal(self, generation=None):
         if generation is not None and generation != self.gimbal_generation:

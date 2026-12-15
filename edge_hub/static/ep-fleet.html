@@ -34,28 +34,77 @@ __SERVICE_SHELL__
     </div>
     <dialog id="qrDialog" class="qr-dialog" aria-labelledby="qrZoomHeading"><div class="zoom-heading"><h2 id="qrZoomHeading">新增機械人</h2><button id="closeQr" type="button">關閉</button></div><img id="qrZoomImage" alt="供 EP 掃描的放大組網 QR Code"></dialog>
     <dialog id="driveDialog" class="drive-dialog" aria-labelledby="driveTitle">
-      <header class="drive-header"><h2 id="driveTitle">EP 遙控</h2><div class="button-row"><button id="fullScreenViews" type="button">全螢幕</button><button id="closeDrive" type="button">返回清單</button></div></header>
+      <header class="drive-header">
+        <div class="drive-title-group">
+          <span class="cockpit-badge" aria-hidden="true">FPV</span>
+          <h2 id="driveTitle">EP 遙控</h2>
+          <span id="gimbalPose" class="gimbal-pose" aria-live="off">底盤跟隨</span>
+        </div>
+        <div class="button-row">
+          <button id="stopSelected" class="stop-button" type="button" disabled>緊急停止 (Space)</button>
+          <button id="fullScreenViews" type="button">全螢幕</button>
+          <button id="closeDrive" type="button">返回清單</button>
+        </div>
+      </header>
       <p id="driveNotice" class="drive-notice" role="status"></p>
       <div id="viewGrid" class="view-grid"></div>
-      <div class="control-dock"><p id="dockEmpty">點選上方畫面，選擇要控制的 EP</p><div id="driveControls" class="control-content" hidden>
-        <p id="driveControlLabel" class="control-label"></p>
-        <div class="dock-row">
-        <div class="control-pad" aria-label="EP 方向控制">
-          <button type="button" data-ep-direction="forward" disabled><span aria-hidden="true">↑</span>前進</button>
-          <button type="button" data-ep-direction="left" disabled><span aria-hidden="true">←</span>左移</button>
-          <button type="button" data-ep-direction="backward" disabled><span aria-hidden="true">↓</span>後退</button>
-          <button type="button" data-ep-direction="right" disabled><span aria-hidden="true">→</span>右移</button>
-          <button type="button" data-ep-direction="turn_left" disabled><span aria-hidden="true">↶</span>左轉</button>
-          <button id="followSelected" class="follow-button" type="button" aria-pressed="true" disabled>跟隨：開</button>
-          <button type="button" data-ep-direction="turn_right" disabled><span aria-hidden="true">↷</span>右轉</button>
-        </div>
-        <div class="speed-panel"><label for="speedLevel">速度 <output id="speedValue" for="speedLevel">0.15 m/s</output></label><input id="speedLevel" type="range" min="1" max="4" step="1" value="1" disabled><p id="gimbalHint">鏡頭跟隨底盤正前方</p></div>
-        <div class="warning-panel"><button id="infraredWarning" type="button" disabled>按住警示</button><small>紅外線 · 綠燈閃爍 · 警告音<br>放開停止，不發射水晶彈</small><small id="warningStatus" role="status"></small></div>
-        </div>
-      </div></div>
-      <div id="driveGuide" class="drive-guide">點畫面選機體 · 按住 W A S D 移動／Q E 轉向 · 放開停止 · 關閉跟隨後游標瞄準 · 空白鍵鎖定停止</div>
       <div id="resetArea" class="hud-reset" hidden><label class="check-row"><input id="stationary" type="checkbox">已確認機體靜止</label><button id="resetSelected" type="button">解除停止鎖定</button></div>
-      <details class="drive-details"><summary>巡邏及連線設定</summary><div class="patrol-settings"><button id="patrolToggle" type="button" disabled>巡邏回報：關</button><small id="patrolStatus" role="status">啟用後只在停穩時自動轉動雲台，拍攝事件及左右環境三張相，供職員核實。</small><details><summary>回報區域</summary><label>目前位置<input id="patrolZone" maxlength="80" placeholder="例如：A座地下大堂"></label><label><input id="patrolRestricted" type="checkbox">此鏡頭在禁區，有人時回報</label><label><input id="patrolCloud" type="checkbox">雲端複核提醒（原相不自動上傳；請在現場回報檢查遮蓋預覽後傳送，每日最多20次）</label></details></div><div class="button-row"><button id="stopSelected" class="stop-button" type="button" disabled>鎖定停止</button><button id="disconnectSelected" type="button">斷開選定 EP</button></div><p>按住方向才移動，放開即送出停止。操作時請留意現場；遇異常請立即在機體上關機。</p></details>
+      <div class="control-dock">
+        <p id="dockEmpty" class="dock-empty">點選畫面，選擇要控制的 EP</p>
+        <div id="driveControls" class="control-content" hidden>
+          <div class="dock-row">
+            <div class="hud-cluster move-cluster">
+              <p id="driveControlLabel" class="control-label"></p>
+              <div class="control-pad" aria-label="EP 方向控制">
+                <button type="button" data-ep-direction="turn_left" disabled><kbd>Q</kbd><span aria-hidden="true">↶</span>左轉</button>
+                <button type="button" data-ep-direction="forward" disabled><kbd>W</kbd><span aria-hidden="true">↑</span>前進</button>
+                <button type="button" data-ep-direction="turn_right" disabled><kbd>E</kbd><span aria-hidden="true">↷</span>右轉</button>
+                <button type="button" data-ep-direction="left" disabled><kbd>A</kbd><span aria-hidden="true">←</span>左移</button>
+                <button type="button" data-ep-direction="backward" disabled><kbd>S</kbd><span aria-hidden="true">↓</span>後退</button>
+                <button type="button" data-ep-direction="right" disabled><kbd>D</kbd><span aria-hidden="true">→</span>右移</button>
+              </div>
+            </div>
+            <div class="hud-cluster center-cluster">
+              <div class="gimbal-mode-row">
+                <button id="followSelected" class="follow-button" type="button" aria-pressed="true" disabled>跟隨：開</button>
+                <span class="hotkey-chip" aria-hidden="true">G 切換</span>
+              </div>
+              <p id="gimbalHint" class="gimbal-hint">鏡頭跟隨底盤正前方 · 按 G 啟用滑鼠邊緣雲台</p>
+              <div class="speed-panel">
+                <label for="speedLevel">速度檔位 (1-4) <output id="speedValue" for="speedLevel">0.15 m/s</output></label>
+                <input id="speedLevel" type="range" min="1" max="4" step="1" value="1" disabled>
+              </div>
+            </div>
+            <div class="hud-cluster fire-cluster">
+              <details class="drive-details">
+                <summary>巡邏及連線設定</summary>
+                <div class="patrol-settings">
+                  <button id="patrolToggle" type="button" disabled>巡邏回報：關</button>
+                  <small id="patrolStatus" role="status">啟用後只在停穩時自動轉動雲台，拍攝事件及左右環境三張相，供職員核實。</small>
+                  <details>
+                    <summary>回報區域</summary>
+                    <label>目前位置<input id="patrolZone" maxlength="80" placeholder="例如：A座地下大堂"></label>
+                    <label><input id="patrolRestricted" type="checkbox">此鏡頭在禁區，有人時回報</label>
+                    <label><input id="patrolCloud" type="checkbox">雲端複核提醒（原相不自動上傳；請在現場回報檢查遮蓋預覽後傳送，每日最多20次）</label>
+                  </details>
+                </div>
+                <div class="button-row"><button id="disconnectSelected" type="button">斷開選定 EP</button></div>
+                <p>按住方向才移動，放開即送出停止。操作時請留意現場；遇異常請立即在機體上關機。</p>
+              </details>
+              <div class="warning-panel">
+                <button id="infraredWarning" class="laser-button" type="button" disabled>
+                  <span class="laser-icon" aria-hidden="true">◎</span>
+                  <span class="laser-title">按住發射激光</span>
+                  <kbd>F</kbd>
+                </button>
+                <small>紅外線激光 · 綠燈 · 警告音 · 放開即停（不發射水晶彈）</small>
+                <small id="warningStatus" role="status"></small>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="driveGuide" class="drive-guide">WASD / 方向鍵 移動 · Q / E 轉向 · 滑鼠移至螢幕邊緣控制雲台 · 按 G 切換雲台模式 · 按住 F 發射激光 · Space 緊急停止</div>
+      </div>
     </dialog>
   </main>
   <script src="/assets/ep-console.js" defer></script>

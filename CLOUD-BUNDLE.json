@@ -856,8 +856,8 @@
     },
     {
       "path": "deploy/cloud/rollout.py",
-      "bytes": 9192,
-      "sha256": "beafc90c782677b85fce32201b386b831b84ae6c32d3c4968ae4542bf96e3279"
+      "bytes": 9193,
+      "sha256": "2f419711b2917c81838560ec981a3f5b1d3e7099e5672efb145293bddc1a65e9"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",
@@ -1696,18 +1696,18 @@
     },
     {
       "path": "edge_hub/static/ep-fleet.css",
-      "bytes": 11703,
-      "sha256": "e2d383702f05d2cedcc6f653bdbc8037e8094edfc40029e1de2edddcb46e0816"
+      "bytes": 18952,
+      "sha256": "86cf69b56fb4b72894117f409b6f0f605d5725bada856f47710e117db71cfa49"
     },
     {
       "path": "edge_hub/static/ep-fleet.html",
-      "bytes": 7215,
-      "sha256": "0ac6d4264b14afa715dbb5002bf346b73cb69b8ffea87e017f549e88d7827319"
+      "bytes": 8675,
+      "sha256": "d0d9ef0e675b14c195714274716e065694c44c5d11f1e8faefba4129c7f837e8"
     },
     {
       "path": "edge_hub/static/ep-fleet.js",
-      "bytes": 37347,
-      "sha256": "7ef94c8ef74584e7269e132ae701b9c9f221668aa27846f13c5a68a66a6f4b51"
+      "bytes": 42702,
+      "sha256": "40393c31d349d9a19576d80bdc9b4ef2aede7edcc18f9efea8bf4b9c88f34c1e"
     },
     {
       "path": "edge_hub/static/ep-idle-acceptance.html",
@@ -1901,13 +1901,13 @@
     },
     {
       "path": "ep_runtime/console_session.py",
-      "bytes": 47519,
-      "sha256": "057824a7b0d390f662d94f7ac6d4ef112d3f760a089e58a230e68d61dcd9c576"
+      "bytes": 47803,
+      "sha256": "807bc08b22b5ad5483f97f29bba3d44d36a3c617d000e73429d41f52e78ff7ec"
     },
     {
       "path": "ep_runtime/console_tests.py",
-      "bytes": 59227,
-      "sha256": "3243cd43eb6ba6dcfd78b1fe79240398c2a8825fcf3d20a7aa252b5ef580c4bb"
+      "bytes": 59506,
+      "sha256": "2b36bbffbd1429650bd4e44dd4dfb266bc718f228865c469ac77aa6bb86cf4b7"
     },
     {
       "path": "ep_runtime/console_worker.py",

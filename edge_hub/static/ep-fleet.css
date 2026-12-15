@@ -47,44 +47,112 @@
 .device-list[data-density="compact"] .device-card h3 { font-size:13px; }
 .device-list[data-density="compact"] .device-status { font-size:11px; margin:6px 0 8px; }
 .device-list[data-density="compact"] .primary { min-height:32px; font-size:12px; padding:4px 8px; }
-.drive-dialog { position: fixed; width: 96vw; height: 94vh; max-width: 1800px; max-height: none; padding: 0; border: 1px solid #354355; border-radius: 18px; background: #101822; color: #edf3fa; overflow: hidden; }
-.drive-dialog::backdrop { background: #08101cbb; }
-.drive-header { height: 64px; padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; background: #172231; }
-.drive-header h2 { font-size: 18px; }
-.drive-dialog button { color: #e0e8f3; background: #243349; border-color: #46546a; }
-.drive-dialog button:hover:not(:disabled) { background: #344b6b; }
-.drive-dialog button:disabled { opacity: .4; }
-.drive-notice { position: absolute; z-index: 4; top: 78px; left: 50%; transform: translateX(-50%); background: #6a2835ed; padding: 9px 16px; border-radius: 10px; max-width: 85%; font-size: 13px; }
-.view-grid { height: calc(100% - 294px); display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 3px; }
+
+/* RoboMaster PC-Style Fullscreen Tactical Cockpit HUD */
+.drive-dialog { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: #050a12; color: #e8f4ff; overflow: hidden; }
+.drive-dialog[open] { display: block; inset: 0; margin: 0; }
+.drive-dialog::backdrop { background: #02050a; }
+.drive-dialog button { color: #e4f2ff; background: rgba(15, 31, 52, 0.85); border: 1px solid rgba(92, 225, 255, 0.28); border-radius: 9px; font-weight: 600; transition: background .12s, border-color .12s, box-shadow .12s, transform .08s; }
+.drive-dialog button:hover:not(:disabled) { background: rgba(25, 52, 84, 0.92); border-color: rgba(92, 225, 255, 0.6); }
+.drive-dialog button:disabled { opacity: .42; color: #8da2ba; }
+
+.drive-header { position: absolute; top: 0; left: 0; right: 0; z-index: 14; min-height: 54px; padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: linear-gradient(180deg, rgba(5, 11, 20, 0.9) 0%, rgba(5, 11, 20, 0.45) 70%, transparent 100%); pointer-events: none; }
+.drive-header > * { pointer-events: auto; }
+.drive-title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.drive-header h2 { font-size: 16px; font-weight: 700; color: #f0f8ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drive-header .button-row { gap: 8px; }
+.drive-header button { min-height: 36px; padding: 6px 13px; font-size: 12px; }
+.cockpit-badge { background: rgba(56, 214, 255, 0.16); border: 1px solid rgba(56, 214, 255, 0.5); color: #7be7ff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; letter-spacing: 1px; }
+.gimbal-pose { font-variant-numeric: tabular-nums; font-size: 12px; color: #9ad8f0; background: rgba(9, 20, 35, 0.78); border: 1px solid rgba(56, 214, 255, 0.28); padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.drive-header .stop-button { background: rgba(176, 38, 56, 0.85); border-color: #ff6b7d; color: #fff; }
+.drive-header .stop-button:hover:not(:disabled) { background: rgba(208, 44, 65, 0.96); border-color: #ff9aa6; }
+
+.drive-notice { position: absolute; z-index: 16; top: 60px; left: 50%; transform: translateX(-50%); background: rgba(122, 32, 48, 0.92); border: 1px solid rgba(255, 120, 140, 0.55); color: #fff; padding: 8px 16px; border-radius: 10px; max-width: 82%; font-size: 13px; backdrop-filter: blur(6px); }
+
+.view-grid { position: absolute; inset: 0; width: 100%; height: 100%; display: grid; grid-template-columns: 1fr; grid-auto-rows: minmax(0, 1fr); gap: 2px; background: #050a12; }
 .view-grid.single { grid-template-columns: 1fr; }
 .view-grid.split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.view-tile { position: relative; overflow: hidden; min-height: 0; background: #0b111a; border: 2px solid transparent; cursor: pointer; }
-.view-tile.selected { border-color: #6a9afa; }
-.view-tile > img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.view-tile .video-message { position: absolute; top: 44%; width: 100%; padding: 0 16px; text-align: center; color: #8f9db0; }
-.view-tile .hud { display: flex; justify-content: space-between; align-items: center; gap: 14px; position: absolute; inset: 12px 14px auto; font-size: 13px; text-shadow: 0 1px 5px #000; }
-.hud .telemetry { background: #101822b8; padding: 8px 12px; border-radius: 8px; }
-.view-tile .select-ep { min-height: 34px; padding: 6px 10px; font-size: 12px; }
-.crosshair { position: absolute; left: 50%; top: 50%; color: #ffffff70; font-size: 26px; transform: translate(-50%, -50%); pointer-events: none; }
-.control-dock { position: absolute; bottom: 64px; left: 0; right: 0; height: 166px; padding: 8px 20px; border-top: 1px solid #354355; background: #172231; }
-.control-dock > p { text-align: center; padding-top: 54px; color: #93a4bc; font-size: 14px; }
-.control-label { color: #e0e8f3; font-size: 12px; margin-bottom: 5px; text-align: center; }
-.dock-row { display: flex; justify-content: center; align-items: center; gap: 32px; }
-.control-content .control-pad { width: 264px; max-width: 50%; grid-template-rows: repeat(3, 36px); gap: 5px; margin: 0; }
-.control-content .control-pad button { min-height: 36px; background: #2a3d55bb; font-size: 12px; padding: 3px 6px; }
-.control-content .control-pad .follow-button { grid-area: 3 / 2; color: #b7edcb; border-color: #477957; }
-.control-content .control-pad .follow-button[aria-pressed="false"] { color: #b7cdeb; border-color: #5f7ca6; }
-.speed-panel { width: 240px; max-width: 42%; }
-.speed-panel label { color: #d7e2ef; font-size: 13px; display: flex; justify-content: space-between; }
-.speed-panel input[type="range"] { width: 100%; min-height: 24px; padding: 0; border: 0; accent-color: #8db5ff; cursor: pointer; }
-.speed-panel p { color: #99adc6; font-size: 11px; line-height: 1.6; margin-top: 6px; }
-.drive-guide { position: absolute; bottom: 30px; left: 14px; right: 14px; height: 34px; display: flex; justify-content: center; align-items: center; text-align: center; color: #c4d1e2; font-size: 11px; line-height: 1.6; pointer-events: none; }
-:fullscreen .drive-dialog[open] { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; }
-.hud-reset { position: absolute; z-index: 5; bottom: 94px; right: 24px; border-radius: 14px; background: #1d2b3eed; padding: 16px; }
-.hud-reset label { color: #edf3fa; margin: 0 0 12px; }
-.drive-details { position: absolute; bottom: 0; left: 0; right: 0; background: #172231f5; padding: 0 20px; z-index: 6; }
-.drive-details summary { color: #99abc3; padding: 8px 0; font-size: 11px; }
-.drive-details p { font-size: 11px; line-height: 1.8; color: #99abc3; padding: 12px 0; }
+.view-tile { position: relative; width: 100%; height: 100%; overflow: hidden; min-height: 0; background: #050a12; border: 2px solid transparent; cursor: crosshair; }
+.view-grid.split .view-tile.selected { border-color: rgba(56, 214, 255, 0.65); box-shadow: inset 0 0 0 1px rgba(56, 214, 255, 0.28); }
+.view-tile > img { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-drag: none; }
+.view-tile .video-message { position: absolute; top: 44%; width: 100%; padding: 0 16px; text-align: center; color: #95adc6; font-size: 14px; text-shadow: 0 1px 6px #000; }
+.view-tile .hud { display: flex; justify-content: space-between; align-items: center; gap: 12px; position: absolute; top: 60px; left: 18px; right: 18px; z-index: 6; font-size: 12px; pointer-events: none; }
+.hud .telemetry { background: rgba(9, 19, 34, 0.72); border: 1px solid rgba(56, 214, 255, 0.22); color: #cfe8ff; padding: 6px 11px; border-radius: 8px; backdrop-filter: blur(6px); }
+.view-tile .select-ep { pointer-events: auto; min-height: 32px; padding: 5px 11px; font-size: 12px; }
+.view-tile.selected .select-ep { border-color: rgba(56, 214, 255, 0.7); background: rgba(19, 55, 86, 0.86); color: #ffffff; }
+
+/* Central RoboMaster Sight Reticle */
+.crosshair { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; transform: translate(-50%, -50%); border: 1.5px solid rgba(92, 225, 255, 0.68); border-radius: 50%; box-shadow: 0 0 14px rgba(56, 214, 255, 0.2); pointer-events: none; z-index: 4; display: grid; place-items: center; color: transparent; font-size: 0; }
+.crosshair::before { content: ""; position: absolute; left: 50%; top: -10px; bottom: -10px; width: 1.5px; transform: translateX(-50%); background: linear-gradient(180deg, rgba(92, 225, 255, 0.78) 0 14px, transparent 14px calc(100% - 14px), rgba(92, 225, 255, 0.78) calc(100% - 14px)); }
+.crosshair::after { content: ""; position: absolute; top: 50%; left: -10px; right: -10px; height: 1.5px; transform: translateY(-50%); background: linear-gradient(90deg, rgba(92, 225, 255, 0.78) 0 14px, transparent 14px calc(100% - 14px), rgba(92, 225, 255, 0.78) calc(100% - 14px)); }
+.crosshair.is-firing { border-color: #3dff8b; box-shadow: 0 0 22px rgba(61, 255, 139, 0.72), inset 0 0 12px rgba(61, 255, 139, 0.35); }
+.crosshair.is-firing::before { background: linear-gradient(180deg, #62ff9f 0 16px, transparent 16px calc(100% - 16px), #62ff9f calc(100% - 16px)); }
+.crosshair.is-firing::after { background: linear-gradient(90deg, #62ff9f 0 16px, transparent 16px calc(100% - 16px), #62ff9f calc(100% - 16px)); }
+
+/* Screen-Edge Gimbal Steering Indicators */
+.edge-zone { position: absolute; pointer-events: none; z-index: 3; display: flex; align-items: center; justify-content: center; opacity: 0.08; transition: opacity .12s, background .12s; color: #5ce1ff; font-size: 20px; font-weight: 700; text-shadow: 0 0 10px rgba(56, 214, 255, 0.8); }
+.view-tile.free-gimbal .edge-zone { opacity: 0.26; }
+.edge-zone.is-active { opacity: 0.95 !important; }
+.edge-left { top: 14%; bottom: 18%; left: 0; width: 64px; justify-content: flex-start; padding-left: 12px; }
+.edge-left.is-active { background: linear-gradient(90deg, rgba(56, 214, 255, 0.34), transparent); }
+.edge-right { top: 14%; bottom: 18%; right: 0; width: 64px; justify-content: flex-end; padding-right: 12px; }
+.edge-right.is-active { background: linear-gradient(270deg, rgba(56, 214, 255, 0.34), transparent); }
+.edge-top { left: 16%; right: 16%; top: 54px; height: 48px; align-items: flex-start; padding-top: 6px; }
+.edge-top.is-active { background: linear-gradient(180deg, rgba(56, 214, 255, 0.32), transparent); }
+.edge-bottom { left: 18%; right: 18%; bottom: 148px; height: 44px; align-items: flex-end; padding-bottom: 6px; }
+.edge-bottom.is-active { background: linear-gradient(0deg, rgba(56, 214, 255, 0.32), transparent); }
+
+/* Bottom Floating Translucent HUD */
+.control-dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 12; padding: 0 18px 10px; background: linear-gradient(0deg, rgba(5, 11, 20, 0.84) 0%, rgba(5, 11, 20, 0.3) 68%, transparent 100%); pointer-events: none; }
+.dock-empty { pointer-events: auto; width: fit-content; margin: 0 auto 12px; padding: 8px 16px; border-radius: 999px; background: rgba(9, 19, 34, 0.82); border: 1px solid rgba(74, 212, 255, 0.28); color: #cde6ff; font-size: 13px; }
+.dock-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.hud-cluster { pointer-events: auto; background: rgba(9, 19, 34, 0.74); border: 1px solid rgba(74, 212, 255, 0.25); border-radius: 14px; padding: 10px 12px; backdrop-filter: blur(8px); }
+.control-label { color: #9fd8f6; font-size: 12px; font-weight: 600; margin: 0 0 8px; text-align: center; letter-spacing: .3px; }
+
+/* Physical Keyboard WASD + Q/E Layout */
+.control-content .control-pad { display: grid; grid-template-columns: repeat(3, 68px); grid-template-rows: repeat(2, 52px); gap: 6px; width: auto; max-width: none; margin: 0; }
+[data-ep-direction="turn_left"] { grid-area: 1 / 1; }
+[data-ep-direction="forward"] { grid-area: 1 / 2; }
+[data-ep-direction="turn_right"] { grid-area: 1 / 3; }
+[data-ep-direction="left"] { grid-area: 2 / 1; }
+[data-ep-direction="backward"] { grid-area: 2 / 2; }
+[data-ep-direction="right"] { grid-area: 2 / 3; }
+.control-content .control-pad button { position: relative; min-height: 52px; padding: 5px 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; line-height: 1.1; background: rgba(20, 38, 62, 0.82); border-color: rgba(92, 225, 255, 0.3); touch-action: none; user-select: none; }
+.control-content .control-pad button kbd { position: absolute; top: 4px; left: 6px; font-family: inherit; font-size: 10px; font-weight: 700; color: #7cd8ff; opacity: .9; }
+.control-content .control-pad button span { font-size: 16px; margin: 0; line-height: 1; }
+.control-content .control-pad button.is-active, .control-content .control-pad button:active:not(:disabled) { background: rgba(56, 214, 255, 0.36); border-color: #5ce1ff; color: #ffffff; box-shadow: 0 0 14px rgba(56, 214, 255, 0.45); transform: translateY(1px); }
+
+.center-cluster { display: flex; flex-direction: column; gap: 8px; min-width: 248px; max-width: 310px; }
+.gimbal-mode-row { display: flex; align-items: center; gap: 8px; }
+.follow-button { flex: 1; min-height: 36px; padding: 6px 12px; font-size: 12px; color: #b7edcb; border-color: rgba(71, 148, 102, 0.7); background: rgba(16, 48, 34, 0.78); }
+.follow-button[aria-pressed="false"] { color: #dff8ff; border-color: #5ce1ff; background: rgba(17, 74, 108, 0.82); box-shadow: 0 0 14px rgba(56, 214, 255, 0.3); }
+.follow-button.needs-toggle { border-color: #ffbe5c; box-shadow: 0 0 14px rgba(255, 190, 92, 0.45); }
+.hotkey-chip { font-size: 11px; color: #8cd4f4; background: rgba(21, 44, 71, 0.8); border: 1px solid rgba(92, 225, 255, 0.25); border-radius: 7px; padding: 5px 8px; white-space: nowrap; }
+.gimbal-hint { margin: 0; font-size: 11px; line-height: 1.45; color: #a7c8e6; }
+.speed-panel { width: 100%; max-width: none; }
+.speed-panel label { color: #d8ecff; font-size: 12px; display: flex; justify-content: space-between; margin: 0 0 4px; }
+.speed-panel output { color: #6be2ff; font-variant-numeric: tabular-nums; }
+.speed-panel input[type="range"] { width: 100%; min-height: 22px; padding: 0; border: 0; accent-color: #5ce1ff; cursor: pointer; background: transparent; }
+
+.fire-cluster { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 220px; max-width: 270px; }
+.warning-panel { display: flex; flex-direction: column; gap: 5px; text-align: center; }
+.warning-panel .laser-button { position: relative; min-height: 64px; padding: 10px 14px; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 12px; border: 1.5px solid rgba(61, 255, 139, 0.58); background: radial-gradient(circle at center, rgba(24, 128, 72, 0.78), rgba(10, 46, 30, 0.9)); color: #ebfff3; font-size: 14px; font-weight: 700; touch-action: none; user-select: none; }
+.warning-panel .laser-button:hover:not(:disabled) { border-color: #7effb2; background: radial-gradient(circle at center, rgba(32, 158, 88, 0.86), rgba(12, 58, 38, 0.92)); }
+.warning-panel .laser-button.is-firing, .warning-panel .laser-button:active:not(:disabled) { border-color: #9effc5; background: radial-gradient(circle at center, rgba(56, 232, 125, 0.94), rgba(18, 122, 64, 0.96)); box-shadow: 0 0 24px rgba(61, 255, 139, 0.65); color: #ffffff; }
+.warning-panel .laser-button kbd { font-family: inherit; font-size: 11px; padding: 2px 6px; border-radius: 5px; background: rgba(5, 22, 14, 0.65); border: 1px solid rgba(158, 255, 197, 0.45); color: #a8ffd0; }
+.warning-panel small { font-size: 10px; line-height: 1.4; color: #9fc2de; }
+
+.drive-details { position: static; background: rgba(7, 15, 28, 0.88); border: 1px solid rgba(74, 212, 255, 0.22); border-radius: 10px; padding: 0 10px; max-height: 30vh; overflow: auto; }
+.drive-details summary { color: #9dc5e6; padding: 6px 0; font-size: 11px; }
+.drive-details p { font-size: 11px; line-height: 1.6; color: #94b2ce; padding: 8px 0; }
+.patrol-settings { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 6px 0; }
+.patrol-settings details label { display: block; margin: 8px 0; color: #d8ecff; font-size: 12px; }
+.patrol-settings input[type="text"], .patrol-settings input:not([type="checkbox"]) { min-height: 36px; padding: 6px 10px; font-size: 12px; background: #0f1d32; color: #edf6ff; border-color: rgba(92, 225, 255, 0.3); }
+
+.drive-guide { pointer-events: none; text-align: center; color: rgba(205, 228, 248, 0.8); font-size: 11px; line-height: 1.4; margin-top: 7px; text-shadow: 0 1px 4px #000; }
+.hud-reset { position: absolute; z-index: 20; left: 50%; bottom: 170px; transform: translateX(-50%); border-radius: 14px; background: rgba(24, 34, 52, 0.96); border: 1px solid #ff6b7d; padding: 14px 18px; }
+.hud-reset label { color: #edf3fa; margin: 0 0 10px; }
+
 @media (max-width: 760px) {
   .device-list[data-count] { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: none; }
   .device-list[data-count="1"] { grid-template-columns: 1fr; max-width: 300px; }
@@ -93,45 +161,22 @@
   .fleet-console { padding: 20px 16px; }
   .pairing-view { margin-top: 28px; padding: 24px; }
   .fleet-toolbar { flex-wrap: wrap; }
-  .drive-dialog { width: 100vw; height: 100dvh; max-width: 100vw; border-radius: 0; }
-  .drive-header { padding: 10px; }
-  .drive-header button { font-size: 11px; padding: 7px 10px; }
-  .control-dock { padding: 8px 12px; }
-  .dock-row { gap: 14px; }
-  .control-content .control-pad button { font-size: 11px; }
-  .control-content .control-pad button span { margin-right: 3px; }
-  .drive-guide { font-size: 10px; }
-  .view-grid.split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .view-tile .hud { inset: 8px; flex-wrap: wrap; font-size: 11px; gap: 5px; }
+  .drive-header { padding: 8px 10px; }
+  .drive-header button { font-size: 11px; padding: 5px 8px; }
+  .gimbal-pose, .hotkey-chip, .drive-guide { display: none; }
+  .control-dock { padding: 0 10px 10px; }
+  .dock-row { display: grid; grid-template-columns: minmax(168px, 1fr) minmax(120px, .82fr); gap: 8px; align-items: end; }
+  .center-cluster { grid-column: 1 / -1; grid-row: 1; max-width: none; padding: 8px 10px; }
+  .move-cluster { grid-column: 1; grid-row: 2; padding: 8px; }
+  .fire-cluster { grid-column: 2; grid-row: 2; min-width: 0; max-width: none; padding: 8px; }
+  .control-content .control-pad { grid-template-columns: repeat(3, minmax(46px, 1fr)); grid-template-rows: repeat(2, 42px); gap: 4px; }
+  .control-content .control-pad button { min-height: 42px; font-size: 10px; }
+  .control-content .control-pad button kbd { display: none; }
+  .warning-panel .laser-button { min-height: 54px; min-width: 0; font-size: 12px; padding: 8px; }
+  .warning-panel .laser-button kbd { display: none; }
+  .warning-panel small { display: none; }
+  .view-tile .hud { top: 54px; left: 8px; right: 8px; flex-wrap: wrap; font-size: 11px; gap: 5px; }
 }
 @media (max-width: 440px) { .device-list[data-count] { grid-template-columns: 1fr; } }
-/* Manual notification and camera observations do not alter the drive controls. */
-.patrol-panel { display:flex; flex-direction:column; gap:8px; max-width:260px; }
-.patrol-panel small { font-size:12px; opacity:.85; }
-.patrol-panel details label { display:block; margin-top:8px; }
-/* Content-sized rows keep controls aligned and prevent overlapping the video/footer. */
-.drive-dialog[open] { display:grid; inset:3vh 2vw; margin:0; grid-template-rows:auto minmax(120px,1fr) auto auto auto auto; }
-:fullscreen .drive-dialog[open] { inset:0; }
-.drive-header { height:auto; min-height:60px; }
-.view-grid { height:auto; min-height:0; }
-.control-dock { position:static; height:auto; padding:10px 16px; }
-.control-content .dock-row { display:grid; grid-template-columns:minmax(200px,264px) minmax(140px,220px) minmax(120px,190px); align-items:center; gap:20px; }
-.control-content .control-pad { max-width:100%; width:100%; }
-.speed-panel { width:auto; max-width:none; }
-.warning-panel { display:flex; flex-direction:column; gap:6px; text-align:center; }
-.warning-panel button { min-height:72px; touch-action:none; user-select:none; }
-.warning-panel small { font-size:11px; line-height:1.5; }
-.drive-guide { position:static; height:auto; min-height:30px; padding:6px 12px; }
-.drive-details { position:static; max-height:24vh; overflow:auto; }
-.hud-reset { position:static; }
-.patrol-settings { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:8px 0; }
-.patrol-settings details label { display:block; margin:8px 0; }
-@media(max-width:640px) {
-  .control-content .dock-row { grid-template-columns:minmax(170px,1fr) minmax(110px,.7fr); gap:10px; }
-  .speed-panel { grid-column:1/-1; grid-row:2; }
-  .speed-panel p { display:none; }
-  .control-content .control-pad { grid-template-rows:repeat(3,32px); }
-  .control-content .control-pad button { min-height:32px; }
-}
 @media(max-width:760px) { .device-list[data-density="compact"] { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:380px) { .device-list[data-density="compact"] { grid-template-columns:1fr; } }

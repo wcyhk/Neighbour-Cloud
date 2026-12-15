@@ -78,6 +78,7 @@ async function fixture({ remembered = false, safetyHold = false, manualOnly = fa
         else if (action === 'gimbal-start') result = { generation: 42, server_time_ms: Date.now() }
         else if (action === 'command') result = { connected: true, direction: body.direction,
           state: body.direction === 'stop' ? 'safe_stop' : 'manual', lease_active: body.direction !== 'stop' }
+        else if (action === 'stop') result = { connected: true, direction: 'stop', state: 'safe_stop', lease_active: false }
         else if (action === 'video-frame') result = { jpeg_base64: null, video_enabled: true }
         else result = state
       }
@@ -103,6 +104,7 @@ async function fixture({ remembered = false, safetyHold = false, manualOnly = fa
   return { calls, discoveryCalls, nodes, created, events, directions,
     addSaved(id, online = false) { states.set(id, { id, sn: `TEST-SN-${id}`, remembered: true, connection: online ? 'connected' : 'not_connected' }) },
     setOnline(id, value = true) { states.get(id).connection = value ? 'connected' : 'not_connected' },
+    setGimbalAngles(id, angles) { states.get(id).gimbal_angles = angles },
     holdGimbalStop() { gimbalStopPending = true },
     finishGimbalStop() { gimbalStopPending = false; resolveGimbalStop() },
     changeQr() { revision = 'synthetic-revision-2' }, expire() { expired = true },
@@ -316,12 +318,13 @@ test('clicking a split pane switches target and stops previous hold without movi
 test('fullscreen is reversible and never sends movement', async () => {
   const f = await fixture()
   await f.monitor()
-  f.nodes.get('fullScreenViews').listeners.click()
-  await flush()
   assert.equal(f.nodes.get('fullScreenViews').textContent, '退出全螢幕')
   f.nodes.get('fullScreenViews').listeners.click()
   await flush()
   assert.equal(f.nodes.get('fullScreenViews').textContent, '全螢幕')
+  f.nodes.get('fullScreenViews').listeners.click()
+  await flush()
+  assert.equal(f.nodes.get('fullScreenViews').textContent, '退出全螢幕')
   assert.equal(f.calls.some(call => /\/command$|\/lease$/.test(call.url)), false)
 })
 
@@ -387,4 +390,71 @@ test('local direct-ap button connects explicitly on click without polling/startu
   const directCall = f.calls.find(call => call.url.endsWith('/direct-ap'))
   assert.deepEqual(directCall, { url: '/api/v1/robot/ep/direct-ap', method: 'POST', body: {} })
   assert.equal(f.nodes.get('pairStatus').textContent, '已透過直連模式連上 EP；請點選「開啟遙控」查看畫面。')
+})
+
+test('center deadzone stops edge-steering gimbal without sending center targets', async () => {
+  const f = await fixture()
+  await f.monitor()
+  await f.select(1)
+  f.nodes.get('followSelected').listeners.click()
+  await flush()
+  const panes = f.created.filter(node => node.className === 'view-tile')
+  panes[0].listeners.pointerenter({ clientX: 100, clientY: 0, target: { closest: () => null } })
+  await flush()
+  const before = f.calls.filter(call => call.url.endsWith('/gimbal-target')).length
+  assert.equal(before, 1)
+  panes[0].listeners.pointermove({ clientX: 50, clientY: 50, target: { closest: () => null } })
+  await flush()
+  assert.equal(f.calls.filter(call => call.url.endsWith('/gimbal-stop')).length, 1)
+  assert.equal(f.calls.filter(call => call.url.endsWith('/gimbal-target')).length, before)
+})
+
+test('proportional edge steering advances from live gimbal_angles along active axis', async () => {
+  const f = await fixture()
+  await f.monitor()
+  await f.select(1)
+  f.nodes.get('followSelected').listeners.click()
+  await flush()
+  f.setGimbalAngles('ep-1', [12, 10])
+  await f.poll()
+  const panes = f.created.filter(node => node.className === 'view-tile')
+  panes[0].listeners.pointermove({ clientX: 100, clientY: 50, target: { closest: () => null } })
+  await flush()
+  const target = f.calls.find(call => call.url.endsWith('/gimbal-target'))
+  assert.equal(target.body.yaw, 30)
+  assert.equal(target.body.pitch, 12)
+})
+
+test('keyboard F fires safe infrared laser and release or Space stops it', async () => {
+  const f = await fixture()
+  await f.monitor()
+  await f.select(1)
+  f.events.keydown({ key: 'f', target: { tagName: 'SECTION' }, preventDefault() {} })
+  await flush()
+  f.events.keyup({ key: 'f' })
+  await flush()
+  const ir = f.calls.filter(call => call.url.endsWith('/infrared-warning'))
+  assert.deepEqual(ir.map(c => c.body.active), [true, false])
+  assert.equal(ir[0].body.press_id, ir[1].body.press_id)
+  assert.equal(f.calls.some(call => /\/command$|\/lease$/.test(call.url)), false)
+
+  f.events.keydown({ key: 'f', target: { tagName: 'SECTION' }, preventDefault() {} })
+  await flush()
+  f.events.keydown({ key: ' ', target: { tagName: 'SECTION' }, preventDefault() {} })
+  await flush()
+  const irAfterSpace = f.calls.filter(call => call.url.endsWith('/infrared-warning'))
+  assert.deepEqual(irAfterSpace.map(c => c.body.active), [true, false, true, false])
+  assert.equal(f.calls.some(call => call.url.endsWith('/stop')), true)
+})
+
+test('keyboard G toggles gimbal follow mode cleanly', async () => {
+  const f = await fixture()
+  await f.monitor()
+  await f.select(1)
+  assert.equal(f.nodes.get('followSelected').textContent, '跟隨：開')
+  f.events.keydown({ key: 'g', target: { tagName: 'SECTION' }, preventDefault() {} })
+  await flush()
+  const followCall = f.calls.find(call => call.url.endsWith('/gimbal-follow'))
+  assert.deepEqual(followCall.body, { enabled: false })
+  assert.equal(f.nodes.get('followSelected').textContent, '跟隨：關')
 })

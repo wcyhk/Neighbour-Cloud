@@ -939,11 +939,15 @@ class ConsoleTests(unittest.TestCase):
         self.session.configure_follow(False)
         robot.gimbal.recenter.assert_not_called()
         self.session.receive_gimbal_angles((0, 0, 0, 0))
+        self.assertEqual(self.session.status()['gimbal_angles'], [0.0, 0.0])
         session = self.session.start_gimbal()
         payload = {'generation': session['generation'], 'seq': 0, 'issued_at_ms': int(time.time()*1000), 'pitch': 25, 'yaw': 60}
-        self.session.target_gimbal(payload)
+        targeted = self.session.target_gimbal(payload)
+        self.assertEqual(targeted['gimbal_angles'], [0.0, 0.0])
         self.session.update_gimbal()
         robot.gimbal.drive_speed.assert_called_with(pitch_speed=30, yaw_speed=60)
+        self.session.gimbal_angles_at = time.monotonic() - 1
+        self.assertIsNone(self.session.status()['gimbal_angles'])
         self.session.gimbal_until = time.monotonic() - 1
         self.session.update_gimbal()
         robot.gimbal.drive_speed.assert_called_with(pitch_speed=0, yaw_speed=0)

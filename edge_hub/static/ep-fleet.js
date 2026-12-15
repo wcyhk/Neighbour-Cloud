@@ -4,12 +4,16 @@ globalThis.EpFleetKeys = Object.freeze({ w: 'forward', arrowup: 'forward', s: 'b
 if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') {
   const hardwareOnly = document.body.dataset.hardwareOnly === 'true'
   const node = id => document.getElementById(id)
+  const clamp = (min, max, value) => Math.max(min, Math.min(max, value))
+  const EDGE_ZONE = 0.22
   const models = new Map()
   const controls = new Map()
   const views = new Map()
   const attempted = new Map()
   const connecting = new Set()
+  const gimbalLast = new Map()
   let irHold = null
+  let irKeyHeld = false
   let selected = null
   let switching = false
   let qrUrl = ''
@@ -92,6 +96,44 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
   function blocked(model) {
     return model?.context_capture_busy === true || model?.connection !== 'connected' || model.control?.software_stop_latched === true || model.control?.state === 'fault'
   }
+  function setActiveDirection(direction) {
+    directionButtons.forEach((button) => {
+      button.classList.toggle('is-active', Boolean(direction) && button.dataset.epDirection === direction)
+    })
+  }
+  function setFiringVisual(active) {
+    node('infraredWarning').classList.toggle('is-firing', Boolean(active))
+    for (const view of views.values())
+      view.crosshair?.classList.toggle('is-firing', Boolean(active))
+  }
+  function clearEdgeGlow(view) {
+    if (!view?.edges) return
+    for (const edge of Object.values(view.edges))
+      edge.classList.toggle('is-active', false)
+  }
+  function setEdgeGlow(view, hx, hy) {
+    if (!view?.edges) return
+    view.edges.left.classList.toggle('is-active', hx < 0)
+    view.edges.right.classList.toggle('is-active', hx > 0)
+    view.edges.top.classList.toggle('is-active', hy > 0)
+    view.edges.bottom.classList.toggle('is-active', hy < 0)
+  }
+  function updateGimbalPose(model) {
+    if (!model) {
+      node('gimbalPose').textContent = ''
+      return
+    }
+    if (model.follow_enabled !== false) {
+      node('gimbalPose').textContent = '底盤跟隨'
+      return
+    }
+    if (Array.isArray(model.gimbal_angles) && model.gimbal_angles.length >= 2
+      && Number.isFinite(model.gimbal_angles[0]) && Number.isFinite(model.gimbal_angles[1])) {
+      node('gimbalPose').textContent = `雲台 Y:${Math.round(model.gimbal_angles[1])}° P:${Math.round(model.gimbal_angles[0])}°`
+      return
+    }
+    node('gimbalPose').textContent = '自由雲台'
+  }
   function updateControls() {
     const model = models.get(selected)
     const patrol = model?.patrol || {}
@@ -136,21 +178,28 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
     node('followSelected').disabled = !model || model.connection !== 'connected' || configBusy
     node('followSelected').textContent = follow ? '跟隨：開' : '跟隨：關'
     node('followSelected').setAttribute('aria-pressed', String(follow))
+    if (!follow)
+      node('followSelected').classList.toggle('needs-toggle', false)
     node('speedLevel').disabled = !model || model.connection !== 'connected' || configBusy
     if (!configBusy && document.activeElement !== node('speedLevel')) {
       node('speedLevel').value = String(model?.speed_level || 1)
       node('speedValue').textContent = `${(0.15 * (model?.speed_level || 1)).toFixed(2)} m/s`
     }
-    node('gimbalHint').textContent = follow ? '鏡頭跟隨底盤正前方' : '將游標放在選定畫面，控制雲台角度'
+    updateGimbalPose(model)
+    node('gimbalHint').textContent = follow
+      ? '鏡頭跟隨底盤 · 點「跟隨：開」或按 G 啟用滑鼠邊緣雲台'
+      : '自由雲台已啟用 · 滑鼠移至螢幕四邊轉動雲台，移回中央即停'
     for (const [id, view] of views) {
       const item = models.get(id)
       view.telemetry.textContent = item?.connection === 'connected' ? battery(item) : '已斷線'
       view.panel.classList.toggle('selected', id === selected)
+      view.panel.classList.toggle('free-gimbal', id === selected && !follow)
       view.select.textContent = id === selected ? `操作中 · ${deviceLabel(item)}` : `操作 ${deviceLabel(item)}`
     }
   }
   async function releaseAll() {
     pressedKey = ''
+    setActiveDirection('')
     const stopping = [...controls.values()].map(control => control.release(true))
     stopping.push(stopCursor())
     await Promise.allSettled(stopping)
@@ -250,6 +299,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
           models.delete(item.id)
           controls.delete(item.id)
           attempted.delete(item.id)
+          gimbalLast.delete(item.id)
           if (selected === item.id) selected = null
           updateControls()
           listSignature = ''
@@ -303,6 +353,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
         if (!currentIds.has(id)) {
           void controls.get(id)?.release(true)
           models.delete(id)
+          gimbalLast.delete(id)
         }
       }
       node('fleetNotice').textContent = result.notice || result.discovery_error || ''
@@ -354,6 +405,8 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
     await releaseAll()
     try {
       Object.assign(models.get(id), await api(action, body, 'POST', false, id))
+      if (action === 'gimbal-follow' && body?.enabled === true)
+        gimbalLast.set(id, { yaw: 0, pitch: 0 })
       notice('')
     }
     catch (error) { notice(error.message) }
@@ -365,6 +418,8 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
   async function stopCursor() {
     const old = cursor
     cursor = null
+    if (old?.id)
+      clearEdgeGlow(views.get(old.id))
     if (!old)
       return
     clearTimeout(old.timer)
@@ -375,22 +430,63 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
       catch { notice('雲台停止送達未確認，請現場核對。') }
     }
   }
+  function computeEdgeTarget(id, hx, hy) {
+    const angles = models.get(id)?.gimbal_angles
+    let yaw
+    let pitch
+    if (Array.isArray(angles) && angles.length >= 2 && Number.isFinite(angles[0]) && Number.isFinite(angles[1])) {
+      const [curPitch, curYaw] = angles
+      yaw = hx !== 0 ? clamp(-60, 60, Number((curYaw + hx * 20).toFixed(2))) : clamp(-60, 60, Number(curYaw.toFixed(2)))
+      pitch = hy !== 0 ? clamp(-20, 25, Number((curPitch + hy * 10).toFixed(2))) : clamp(-20, 25, Number(curPitch.toFixed(2)))
+    }
+    else {
+      const prev = gimbalLast.get(id) || { yaw: 0, pitch: 0 }
+      yaw = hx > 0 ? 60 : hx < 0 ? -60 : prev.yaw
+      pitch = hy > 0 ? 25 : hy < 0 ? -20 : prev.pitch
+    }
+    gimbalLast.set(id, { yaw, pitch })
+    return { yaw, pitch }
+  }
   function pointGimbal(id, event) {
-    if (id !== selected || configBusy || models.get(id)?.follow_enabled !== false || event.pointerType === 'touch')
+    if (id !== selected || configBusy || event.pointerType === 'touch')
       return
-    if (event.target.closest('button, input, details, summary')) {
+    const view = views.get(id)
+    if (!view)
+      return
+    if (event.target?.closest?.('button, input, details, summary, .hud-cluster')) {
+      clearEdgeGlow(view)
       void stopCursor()
       return
     }
-    const rect = views.get(id).panel.getBoundingClientRect()
-    const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
-    const y = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
-    const target = { yaw: (x - 0.5) * 120, pitch: Math.max(-20, Math.min(25, (0.5 - y) * 50)) }
-    if (cursor?.id === id) {
-      cursor.target = target
+    if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY))
+      return
+    const rect = view.panel.getBoundingClientRect()
+    if (!rect.width || !rect.height)
+      return
+    const x = clamp(0, 1, (event.clientX - rect.left) / rect.width)
+    const y = clamp(0, 1, (event.clientY - rect.top) / rect.height)
+    const hx = x <= EDGE_ZONE ? -(EDGE_ZONE - x) / EDGE_ZONE : x >= 1 - EDGE_ZONE ? (x - (1 - EDGE_ZONE)) / EDGE_ZONE : 0
+    const hy = y <= EDGE_ZONE ? (EDGE_ZONE - y) / EDGE_ZONE : y >= 1 - EDGE_ZONE ? -(y - (1 - EDGE_ZONE)) / EDGE_ZONE : 0
+    if (models.get(id)?.follow_enabled !== false) {
+      clearEdgeGlow(view)
+      const edgeHover = hx !== 0 || hy !== 0
+      node('followSelected').classList.toggle('needs-toggle', edgeHover)
+      node('gimbalHint').textContent = edgeHover
+        ? '目前為跟隨底盤 · 點「跟隨：開」或按 G 啟用滑鼠邊緣雲台'
+        : '鏡頭跟隨底盤 · 點「跟隨：開」或按 G 啟用滑鼠邊緣雲台'
       return
     }
-    const current = { id, target, session: null, seq: 0, timer: null }
+    node('followSelected').classList.toggle('needs-toggle', false)
+    setEdgeGlow(view, hx, hy)
+    if (hx === 0 && hy === 0) {
+      void stopCursor()
+      return
+    }
+    if (cursor?.id === id) {
+      cursor.edge = { hx, hy }
+      return
+    }
+    const current = { id, edge: { hx, hy }, session: null, seq: 0, timer: null }
     cursor = current
     const run = async () => {
       if (cursor !== current || selected !== id || !node('driveDialog').open)
@@ -404,7 +500,12 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
             return
           }
         }
-        await api('gimbal-target', { generation: current.session.generation, seq: current.seq++, issued_at_ms: Date.now() + current.offset, ...current.target }, 'POST', false, id)
+        const target = computeEdgeTarget(id, current.edge.hx, current.edge.hy)
+        const response = await api('gimbal-target', { generation: current.session.generation, seq: current.seq++, issued_at_ms: Date.now() + current.offset, ...target }, 'POST', false, id)
+        if (Array.isArray(response?.gimbal_angles) && models.get(id)) {
+          models.get(id).gimbal_angles = response.gimbal_angles
+          updateGimbalPose(models.get(id))
+        }
         if (cursor === current)
           current.timer = setTimeout(run, 100)
       }
@@ -467,6 +568,10 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
     if (epoch === viewEpoch)
       view.timer = setTimeout(() => { void frameLoop(id, epoch) }, views.size === 1 ? 80 : 200)
   }
+  function requestDriveFullscreen() {
+    if (!document.fullscreenElement && typeof document.documentElement?.requestFullscreen === 'function')
+      void Promise.resolve(document.documentElement.requestFullscreen()).catch(() => {})
+  }
   async function openViews(ids, initialId = null) {
     if (node('driveDialog').open)
       return
@@ -481,13 +586,14 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
       panel.className = 'view-tile'
       panel.setAttribute('aria-label', `${deviceLabel(models.get(id))}，點擊畫面切換控制`)
       panel.addEventListener('click', (event) => {
-        if (event.target.closest('button, input, summary, details, .floating-controls'))
+        if (event.target.closest('button, input, summary, details, .hud-cluster'))
           return
         void selectDevice(id).then(() => pointGimbal(id, event))
       })
       panel.addEventListener('pointermove', event => pointGimbal(id, event))
       panel.addEventListener('pointerenter', event => pointGimbal(id, event))
       panel.addEventListener('pointerleave', () => {
+        clearEdgeGlow(views.get(id))
         if (cursor?.id === id)
           void stopCursor()
       })
@@ -510,11 +616,25 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
       crosshair.className = 'crosshair'
       crosshair.textContent = '+'
       crosshair.setAttribute('aria-hidden', 'true')
-      panel.append(image, message, hud, crosshair)
+      const makeEdge = (cls, arrow) => {
+        const el = document.createElement('span')
+        el.className = `edge-zone ${cls}`
+        el.textContent = arrow
+        el.setAttribute('aria-hidden', 'true')
+        return el
+      }
+      const edges = {
+        left: makeEdge('edge-left', '‹'),
+        right: makeEdge('edge-right', '›'),
+        top: makeEdge('edge-top', '⌃'),
+        bottom: makeEdge('edge-bottom', '⌄'),
+      }
+      panel.append(image, message, hud, crosshair, edges.left, edges.right, edges.top, edges.bottom)
       node('viewGrid').append(panel)
-      views.set(id, { panel, image, message, select, telemetry, url: null, timer: null })
+      views.set(id, { panel, image, message, select, telemetry, crosshair, edges, url: null, timer: null })
     }
     node('driveDialog').showModal()
+    requestDriveFullscreen()
     if (initialId)
       await selectDevice(initialId)
     updateControls()
@@ -576,40 +696,75 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
         return
       event.preventDefault()
       button.setPointerCapture(event.pointerId)
+      setActiveDirection(button.dataset.epDirection)
       void getControl(selected).press(button.dataset.epDirection)
     })
     for (const name of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) {
       button.addEventListener(name, () => {
+        setActiveDirection('')
         if (selected)
           void getControl(selected).release()
       })
     }
   })
   document.addEventListener('keydown', (event) => {
-    if (!node('driveDialog').open || !selected || switching || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName))
+    if (!node('driveDialog').open || !selected || switching || /INPUT|TEXTAREA|SELECT/.test(event.target?.tagName || ''))
       return
     const key = event.key.toLowerCase()
     if (key === ' ') {
       event.preventDefault()
-      if (!event.repeat)
+      if (!event.repeat) {
+        stopInfrared()
         void stopSelected()
+      }
+    }
+    else if (key === 'f') {
+      event.preventDefault()
+      if (!event.repeat && !irKeyHeld) {
+        irKeyHeld = true
+        void startInfrared(event)
+      }
+    }
+    else if (key === 'g') {
+      event.preventDefault()
+      if (!event.repeat && !configBusy)
+        void configureSelected('gimbal-follow', { enabled: models.get(selected)?.follow_enabled === false })
+    }
+    else if (['1', '2', '3', '4'].includes(key)) {
+      event.preventDefault()
+      if (!event.repeat && !configBusy) {
+        const lvl = Number(key)
+        node('speedLevel').value = String(lvl)
+        node('speedValue').textContent = `${(0.15 * lvl).toFixed(2)} m/s`
+        void configureSelected('speed', { level: lvl })
+      }
     }
     else if (globalThis.EpFleetKeys[key]) {
       event.preventDefault()
       if (event.repeat || pressedKey || blocked(models.get(selected)))
         return
       pressedKey = key
+      setActiveDirection(globalThis.EpFleetKeys[key])
       void getControl(selected).press(globalThis.EpFleetKeys[key])
     }
   })
   document.addEventListener('keyup', (event) => {
-    if (event.key.toLowerCase() === pressedKey) {
+    const key = event.key.toLowerCase()
+    if (key === 'f' && irKeyHeld) {
+      irKeyHeld = false
+      stopInfrared()
+    }
+    if (key === pressedKey) {
       pressedKey = ''
+      setActiveDirection('')
       if (selected)
         void getControl(selected).release()
     }
   })
-  node('stopSelected').addEventListener('click', () => void stopSelected())
+  node('stopSelected').addEventListener('click', () => {
+    stopInfrared()
+    void stopSelected()
+  })
   node('resetSelected').addEventListener('click', async () => {
     const id = selected
     if (!id || !node('stationary').checked)
@@ -731,6 +886,8 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
   node('zoomQr').addEventListener('click', () => node('qrDialog').showModal())
   node('closeQr').addEventListener('click', () => node('qrDialog').close())
   function stopInfrared() {
+    irKeyHeld = false
+    setFiringVisual(false)
     const hold = irHold
     if (!hold) return
     irHold = null
@@ -742,8 +899,9 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
   async function startInfrared(event) {
     if (event.type === 'pointerdown' && event.button !== 0) return
     if (irHold || !selected || node('infraredWarning').disabled) return
-    event.preventDefault()
+    event.preventDefault?.()
     if (event.type === 'pointerdown') node('infraredWarning').setPointerCapture?.(event.pointerId)
+    setFiringVisual(true)
     const hold = { id: selected, press: `${Date.now()}-${Math.random().toString(36).slice(2)}` }
     irHold = hold
     async function renew() {
@@ -760,7 +918,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'])
     node('infraredWarning').addEventListener(name, stopInfrared)
   node('infraredWarning').addEventListener('keydown', event => {
-    if ([' ', 'Enter'].includes(event.key) && !event.repeat) void startInfrared(event)
+    if (event.key === 'Enter' && !event.repeat) void startInfrared(event)
   })
   node('infraredWarning').addEventListener('keyup', stopInfrared)
   const abandon = () => { stopInfrared(); void releaseAll() }
