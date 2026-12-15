@@ -10,19 +10,85 @@ const node = id => document.getElementById(id)
 preparePrivacy(document)
 installLedNavigation()
 function installLedNavigation() {
-  const header = node('platformHeader'), handle = node('ledNavigationToggle')
+  const header = node('platformHeader'), handle = node('ledNavigationToggle'), toggleBtn = node('ledStretchToggle')
   const small = matchMedia('(max-aspect-ratio:1/1), (max-width:900px), (max-height:360px)')
+  const LED_STORAGE_KEY = 'neighbour-led-stretch'
+  function parseLedRatio(raw) {
+    if (typeof raw !== 'string') return null
+    const value = raw.trim().toLowerCase()
+    if (!value) return null
+    if (['0', 'false', 'off'].includes(value)) return 0
+    if (['1', 'true', 'on', 'stretch', 'led'].includes(value)) return 1 / 3
+    const match = value.match(/^(\d+(?:\.\d+)?)\s*[:x/]\s*(\d+(?:\.\d+)?)$/)
+    if (match) {
+      const ratio = Number(match[1]) / Number(match[2])
+      return ratio >= 0.15 && ratio <= 0.75 ? ratio : null
+    }
+    const num = Number(value)
+    return Number.isFinite(num) && num >= 0.15 && num <= 0.75 ? num : null
+  }
+  let ledRatio = 0
+  try {
+    const param = new URLSearchParams(location.search).get('led')
+    const parsedParam = parseLedRatio(param)
+    if (parsedParam === 0) {
+      localStorage.removeItem(LED_STORAGE_KEY)
+      ledRatio = 0
+    }
+    else if (parsedParam && parsedParam > 0) {
+      ledRatio = parsedParam
+      localStorage.setItem(LED_STORAGE_KEY, param.trim())
+    }
+    else {
+      const saved = parseLedRatio(localStorage.getItem(LED_STORAGE_KEY))
+      if (saved && saved > 0) ledRatio = saved
+    }
+  }
+  catch {}
   let hovering = false, pinned = false, swipe, ignoreClickUntil = 0
-  const adaptive = () => small.matches && document.body.dataset.platformView !== 'staff'
+  const isStretchLandscape = () => ledRatio > 0 && innerWidth > innerHeight && document.body.dataset.platformView !== 'staff'
+  const adaptive = () => (small.matches || isStretchLandscape()) && document.body.dataset.platformView !== 'staff'
   function update() {
+    const viewport = window.visualViewport
+    const height = viewport && Math.abs(viewport.scale - 1) < .01 ? viewport.height : innerHeight
+    document.body.style.setProperty('--resident-viewport-height', `${Math.max(1, height)}px`)
+    const stretch = isStretchLandscape()
+    document.body.toggleAttribute('data-led-stretch', stretch)
+    if (stretch) {
+      const virtualW = Math.max(200, Math.round(height * ledRatio))
+      const scaleX = Math.max(1, innerWidth / virtualW)
+      document.body.style.setProperty('--led-virtual-width', `${virtualW}px`)
+      document.body.style.setProperty('--led-scale-x', scaleX.toFixed(6))
+    }
+    else {
+      document.body.style.removeProperty('--led-virtual-width')
+      document.body.style.removeProperty('--led-scale-x')
+    }
+    if (toggleBtn) {
+      const showToggle = document.body.dataset.platformView !== 'staff' && (stretch || (innerWidth > 900 && innerWidth > innerHeight))
+      toggleBtn.hidden = !showToggle
+      toggleBtn.setAttribute('aria-pressed', String(stretch))
+      toggleBtn.textContent = stretch ? '退出 LED 直屏' : 'LED 直屏'
+    }
     const open = adaptive() && (hovering || pinned || header.contains(document.activeElement))
     document.body.toggleAttribute('data-led-navigation-open', open)
     handle.setAttribute('aria-expanded', String(open))
     // A hidden drawer must not receive tab focus until its handle is opened.
     header.inert = adaptive() && !open
-    const viewport = window.visualViewport
-    const height = viewport && Math.abs(viewport.scale - 1) < .01 ? viewport.height : innerHeight
-    document.body.style.setProperty('--resident-viewport-height', `${Math.max(1, height)}px`)
+  }
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+      if (ledRatio > 0) {
+        ledRatio = 0
+        try { localStorage.removeItem(LED_STORAGE_KEY) } catch {}
+      }
+      else {
+        ledRatio = 1 / 3
+        try { localStorage.setItem(LED_STORAGE_KEY, '1:3') } catch {}
+      }
+      pinned = hovering = false
+      update()
+    })
   }
   function outside(target) { return !header.contains(target) && !handle.contains(target) }
   function dismiss() {

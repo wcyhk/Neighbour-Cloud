@@ -65,6 +65,40 @@ async function run(engine,type){
   await page.waitForTimeout(260)
   assert.equal(await page.locator('#platformIntro').evaluate(e=>e===document.activeElement),true,'closing introduction returns focus into the revealed navigation drawer')
   assert.equal(await page.locator('#platformHeader').evaluate(e=>e.inert),false)
+
+  await page.setViewportSize({width:1920,height:1080})
+  await page.goto(origin+'/?led=1')
+  await page.locator('#service iframe').waitFor()
+  await page.waitForTimeout(260)
+  assert.equal(await page.evaluate(()=>document.body.hasAttribute('data-led-stretch')),true,`${engine} led=1 stretch active`)
+  assert.equal(await page.locator('#ledNavigationToggle').isVisible(),true)
+  assert.ok((await page.locator('#platformHeader').boundingBox()).y+(await page.locator('#platformHeader').boundingBox()).height<=1)
+  const stretched=await page.evaluate(()=>{
+    const frame=document.querySelector('#service iframe'),rect=frame.getBoundingClientRect()
+    return {innerW:frame.contentWindow.innerWidth,innerH:frame.contentWindow.innerHeight,rectW:Math.round(rect.width),rectH:Math.round(rect.height),scrollW:document.documentElement.scrollWidth}
+  })
+  assert.deepEqual(stretched,{innerW:360,innerH:1080,rectW:1920,rectH:1080,scrollW:1920},`${engine} led=1 geometry`)
+  await page.locator('#ledNavigationToggle').focus();await page.keyboard.press('Enter')
+  await page.waitForFunction(()=>document.getElementById('platformHeader').getBoundingClientRect().top>=-.5,null,{timeout:2000})
+  await page.locator('#ledStretchToggle').click()
+  await page.waitForTimeout(200)
+  assert.equal(await page.evaluate(()=>document.body.hasAttribute('data-led-stretch')),false)
+  assert.equal(await page.evaluate(()=>document.querySelector('#service iframe').contentWindow.innerWidth),1920)
+  assert.equal(await page.evaluate(()=>localStorage.getItem('neighbour-led-stretch')),null)
+
+  await page.setViewportSize({width:1536,height:864})
+  await page.goto(origin+'/?led=256x768')
+  await page.locator('#service iframe').waitFor()
+  await page.waitForTimeout(200)
+  assert.deepEqual(await page.evaluate(()=>{
+    const frame=document.querySelector('#service iframe'),rect=frame.getBoundingClientRect()
+    return {innerW:frame.contentWindow.innerWidth,rectW:Math.round(rect.width)}
+  }),{innerW:288,rectW:1536},`${engine} led=256x768 geometry`)
+  await page.goto(origin+'/?led=0')
+  await page.locator('#service iframe').waitFor()
+  assert.equal(await page.evaluate(()=>document.body.hasAttribute('data-led-stretch')),false)
+  assert.equal(await page.evaluate(()=>localStorage.getItem('neighbour-led-stretch')),null)
+
   assert.deepEqual(errors,[]);assert.deepEqual(outside,[])
  }finally{await context.close();await browser.close()}
 }

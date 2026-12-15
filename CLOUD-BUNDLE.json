@@ -856,8 +856,8 @@
     },
     {
       "path": "deploy/cloud/rollout.py",
-      "bytes": 9193,
-      "sha256": "2f419711b2917c81838560ec981a3f5b1d3e7099e5672efb145293bddc1a65e9"
+      "bytes": 9192,
+      "sha256": "7e22faac26411e2960ce3d85dca06304b6e8f29b9a352a311f553445ef34bfd5"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",
@@ -1046,8 +1046,8 @@
     },
     {
       "path": "deploy/cloud/web/index.html",
-      "bytes": 6948,
-      "sha256": "f3ff0e4fa75d22365d7d4593b38662c578034ac68ab2d2262fa8e3c7315355d7"
+      "bytes": 7039,
+      "sha256": "755c42383787944834f55ce2a26b95458e9e1d3a7ef9c9eb64e560ea25bd7d26"
     },
     {
       "path": "deploy/cloud/web/kiosk.css",
@@ -1136,13 +1136,13 @@
     },
     {
       "path": "deploy/cloud/web/shell.css",
-      "bytes": 12003,
-      "sha256": "9e0e3e27b12eaee031bd3dacd19b9f916611870428a890a6e37b59a1e277e29e"
+      "bytes": 15676,
+      "sha256": "6cf8a9d1862823d68efe50732be3ac1d62a31aa1a0c4ed1be5595acd7cdc4e67"
     },
     {
       "path": "deploy/cloud/web/shell.js",
-      "bytes": 16213,
-      "sha256": "53ea42eadb35e26fd6d2782e20db3335260a17c49149a33c18db9a96dddb2dc7"
+      "bytes": 18830,
+      "sha256": "6eeb142bf38d684c16bef3588edb21ab0e12f15ec0dde87f19381bd10912d0ee"
     },
     {
       "path": "deploy/cloud/web/staff-notifications.js",
