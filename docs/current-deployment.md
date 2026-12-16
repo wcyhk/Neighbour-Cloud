@@ -4,7 +4,7 @@
 
 - 正式入口：[鄰伴智慧社區平台](https://neighbour-yuenhk-live.onrender.com/)（短網址入口：`https://wcy.hk/neighbour/`）
 - 公開原始碼庫：[wcyhk/Neighbour-Cloud](https://github.com/wcyhk/Neighbour-Cloud)
-- 最近程式部署：2026-12-16，`6dd6f02683d702bdd6874a3482a378d1cb0b5bf9`（`led-scale-top-qr-20261216-barrier60`，Deploy `dep-dch5lvpksfps738jgq10`，實例 `srv-dbii3qijnfac73cgabd0-rjdk8`）
+- 最近程式部署：2026-12-16，`7784618b46fc8540dcba7572f95b67439a45e019`（`led-high-full-body-20261216-barrier61`，Deploy `dep-dch672mc6qcc73bmdqvg`，實例 `srv-dbii3qijnfac73cgabd0-qj6dx`）
 - 最近功能更新：
   - 公開 GitHub 原始碼庫（`wcyhk/Neighbour-Cloud`）與 `https://wcy.hk/neighbour/` 入口跳轉；
   - 自然情境動作與掌心朝向校準（`barrier46`）；
@@ -20,14 +20,14 @@
   - 新增 **LED 直屏吉祥物左右不停打招呼揮手模式（`barrier56`／`frontend130` 970 項資產）**：當數字人處於直立或拉伸 LED 直屏展示模式待機時，自動持續左右手交替（每邊 3.4 秒揮手＋0.3 秒平滑換手，7.4 秒完整循環）並同步轉頭轉身面向左右兩側招呼經過訪客；聆聽、對話及關懷安撫期間即時維持平穩聆聽／關懷姿態，鏡頭偵測到正前方視線時頭軸自動居中回望，結束待機即恢復招手。一般桌面、手機、平板及管理預覽維持原本安靜待機；
   - 升級 **LED 直屏展覽歡迎模式（`barrier57–58`／沿用 `frontend131` 970 項資產）**：在 LED 直屏及 `?led=1` 拉伸模式待機招呼期間自動加入微笑與眨眼／輕眨表情變化（VRM 與 Live2D 同步支援，關懷／對話結束時完整清零還原）；將鏡頭與投影改為完整全身取景（由頭至鞋尖與揮手手臂完整入鏡）；並隱藏居民對話框與模型註記，改為在數字人上層中下方（`z-index: 5`、`margin-bottom: 15dvh`、`max-height: 28%` 半透明毛玻璃卡片）顯示放大字體之「歡迎試用」（`clamp(20px,8.6vw,60px)`）、「掃碼體驗鄰伴」（`clamp(16px,7.6vw,50px)`，加粗至 `800`）與 `https://wcy.hk/neighbour/` 網址（`clamp(14px,5.8vw,38px)`，字重 `700`）及 SVG QR Code（一般桌面、手機 `390×844`、平板與管理工作台維持不變）；
   - 修復 **LED 直屏 3D（VRM）數字人定時／重載後自動縮小問題（`barrier59`／`frontend132` 970 項資產）**：改用不受骨架姿勢影響的靜態 `geometry.boundingBox`、略過 `VRMC_springBone_collider` 與隱藏網格，並在直屏展示模式下依軀幹骨骼將水平取景寬度上限約束為身高 `0.36` 倍（避免於 `VRMModel` 重載或每小時刷新時快取到雙手平舉的 T-pose 寬度 `1.373m` 而將人物壓縮至畫面三分之一）；另以模組級 `WeakMap` 記錄及還原未接管前的 `camera.view` 並防護無效視口與 `aspect`，杜絕視圖重掛時 `setViewOffset` 雙重疊加縮小（實測兩款官方 VRM 模型無論 T-pose 或垂手皆穩定維持完整比例）；
-  - 升級 **LED 直屏數字人 1.5 倍放大與上方歡迎 QR 卡片版面（`barrier60`／`frontend133` 970 項資產）**：將 `fullBodyLedFraming()` 顯示比例放大為 `1.5×` 並將角色垂直起點調整至 `16%` 高度以銜接上方卡片，為數字人提供更醒目的特寫展示；同步在 [resident-panel.css](https://github.com/wcyhk/Neighbour-Cloud) 兩段 LED `.resident-led-qr-card` 規則將卡片移至畫面頂部（`align-self: start`、`margin-top: clamp(22px,3dvh,36px)`、`180px` 以下極窄屏 `20px`，保留頂部導航拉條操作空間），並確保一般桌面、手機（`390×844`）、平板與管理工作台完全維持原狀。
+  - 升級 **LED 直屏數字人放大與上方歡迎 QR 卡片版面（`barrier60–61`／`frontend134` 970 項資產）**：將歡迎 QR 卡片上移貼頂（`align-self: start`、`margin-top: clamp(6px,0.8dvh,12px)`、`padding: clamp(6px,2vw,14px)`，`180px` 以下極窄屏 `4px`）；同步把 `fullBodyLedFraming()` 調整為 `Math.min((viewport.width * 1.15) / width, (viewport.height * 0.86) / height)` 並將人物垂直起點上移至 `10%` 高度，令角色維持約 `1.28×` 放大效果同時從頭至鞋尖完整露出不裁切（實測兩款官方 VRM 模型整體高度佔比為 `12.3%–87.9%` 與 `11.5%–90.8%`），並確保一般桌面、手機（`390×844`）、平板與管理工作台完全維持原狀。
 - 主機：Render Free、Singapore、單實例（`autoDeploy: no`）；資料：Turso Free。
 - 本次說明文件更新不觸發 Render 重新部署，亦不更改任何線上運行程式或設定。
 
 ## 已核對甚麼？
 
-- 完整 5 項隔離驗收門檻通過：後端 pytest、Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 `frontend133` 隔離 `lint`/`typecheck`/`build`（970 項資產，`restore_errors: []`）、29 項動作與構圖單元測試（含 `1.5×` LED 放大、T-pose 寬幅、碰撞體過濾與重掛不疊加回歸測試）及 `tests/resident-led-readability.browser.cjs` 6 組 LED 解像度頂部 QR 卡片無遮擋實測通過。
-- 線上正式 HTTPS 入口與 33 項核心／入口／機械人控制資產（含重新編譯之 `frontend133` 入口資產、`resident-led-qr-card` 頂部佈局與 `1.5×` LED 構圖規則、`/` `ledStretchToggle`、`/cloud/shell.js` `neighbour-led-stretch`、`/cloud/shell.css` `data-led-stretch`、機甲大師電腦版戰術 HUD `/cloud/robots`／`ep-fleet.js`／`ep-fleet.css`、`directApBox` / `connectDirectAp`、`/assets/onnx-3.8.1/` `'wasm-unsafe-eval'` CSP 與 `max-age=3600` 快取，以及 `/cloud/robot-assets/START-ROBOT-*.cmd` 下載）逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
+- 完整 5 項隔離驗收門檻通過：後端 pytest、Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 `frontend134` 隔離 `lint`/`typecheck`/`build`（970 項資產，`restore_errors: []`）、29 項動作與構圖單元測試（含露腳全身高度、T-pose 寬幅、碰撞體過濾與重掛不疊加回歸測試）、兩款官方 VRM 實測及 `tests/resident-led-readability.browser.cjs` 6 組 LED 解像度頂部 QR 卡片實測通過。
+- 線上正式 HTTPS 入口與 33 項核心／入口／機械人控制資產（含重新編譯之 `frontend134` 入口資產、`resident-led-qr-card` 貼頂佈局與完整露腳全身構圖規則、`/` `ledStretchToggle`、`/cloud/shell.js` `neighbour-led-stretch`、`/cloud/shell.css` `data-led-stretch`、機甲大師電腦版戰術 HUD `/cloud/robots`／`ep-fleet.js`／`ep-fleet.css`、`directApBox` / `connectDirectAp`、`/assets/onnx-3.8.1/` `'wasm-unsafe-eval'` CSP 與 `max-age=3600` 快取，以及 `/cloud/robot-assets/START-ROBOT-*.cmd` 下載）逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
 - Turso 全 13 項雜湊（含 `cloud_presentation` `revision 27`、`microphone_enabled: false` 與 `MB842_count: 1`）審批前後完全一致，歷史用量配額沒有減少。
 
 ## 驗收與限制
