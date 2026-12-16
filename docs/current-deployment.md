@@ -4,7 +4,7 @@
 
 - 正式入口：[鄰伴智慧社區平台](https://neighbour-yuenhk-live.onrender.com/)（短網址入口：`https://wcy.hk/neighbour/`）
 - 公開原始碼庫：[wcyhk/Neighbour-Cloud](https://github.com/wcyhk/Neighbour-Cloud)
-- 最近程式部署：2026-12-16，`4066842d2c4ebd73105957c4d744b9f8e4d4789e`（`led-qr-typography-20261216-barrier58`，Deploy `dep-dcgvv37lot8c739f25fg`，實例 `srv-dbii3qijnfac73cgabd0-4dnjs`）
+- 最近程式部署：2026-12-16，`6935ae3b0eab6461c64d059e09497a1fabaa4886`（`led-vrm-framing-stable-20261216-barrier59`，Deploy `dep-dch13pdg1s2s73avf86g`，實例 `srv-dbii3qijnfac73cgabd0-5bb6k`）
 - 最近功能更新：
   - 公開 GitHub 原始碼庫（`wcyhk/Neighbour-Cloud`）與 `https://wcy.hk/neighbour/` 入口跳轉；
   - 自然情境動作與掌心朝向校準（`barrier46`）；
@@ -18,14 +18,15 @@
   - 升級 EP 遙控駕駛介面為 **機甲大師電腦版全螢幕戰術 HUD（`barrier54`）**：點擊「開啟遙控」／「分割監看」自動進入全螢幕（維持滿版即時影像＋透明疊層 HUD）、滑鼠移至螢幕四邊（外圍 22%）可連續轉動雲台（回中央死區／移離即停，並於 `ep_runtime/console_session.py` 回傳即時 `gimbal_angles`）、實體鍵盤排列 `W/A/S/D`＋方向鍵移動、`Q/E` 左右轉向、`G` 切換自由雲台／跟隨、`1-4` 切換速度檔位、`F`／「按住發射激光」觸發安全紅外線激光（僅 `/infrared-warning`＋綠燈＋警告音，放開即停、絕不發射水晶彈），以及 `Space` 緊急停止；
   - 新增 **LED 直屏拉伸補償模式（`barrier55`）**：針對只能對直立 LED 屏輸出標準橫向 HDMI 畫面（如 `1920×1080`）並被控制器橫向壓扁的電腦，於頁頂加入 **「LED 直屏」** 切換掣及 `?led=1`（或自訂比例 `?led=256x768`／`?led=2:5`，以 `?led=0` 或「退出 LED 直屏」關閉並儲存至 `localStorage`），在瀏覽器內以精確直立 LED 比例排版並作橫向 `scaleX` 補償，無須重編前端即可恢復 1:1 正常人物比例與 LED 大字介面（同時保留一般桌面、手機與原生直屏不變）；
   - 新增 **LED 直屏吉祥物左右不停打招呼揮手模式（`barrier56`／`frontend130` 970 項資產）**：當數字人處於直立或拉伸 LED 直屏展示模式待機時，自動持續左右手交替（每邊 3.4 秒揮手＋0.3 秒平滑換手，7.4 秒完整循環）並同步轉頭轉身面向左右兩側招呼經過訪客；聆聽、對話及關懷安撫期間即時維持平穩聆聽／關懷姿態，鏡頭偵測到正前方視線時頭軸自動居中回望，結束待機即恢復招手。一般桌面、手機、平板及管理預覽維持原本安靜待機；
-  - 升級 **LED 直屏展覽歡迎模式（`barrier57–58`／沿用 `frontend131` 970 項資產）**：在 LED 直屏及 `?led=1` 拉伸模式待機招呼期間自動加入微笑與眨眼／輕眨表情變化（VRM 與 Live2D 同步支援，關懷／對話結束時完整清零還原）；將鏡頭與投影改為完整全身取景（由頭至鞋尖與揮手手臂完整入鏡）；並隱藏居民對話框與模型註記，改為在數字人上層中下方（`z-index: 5`、`margin-bottom: 15dvh`、`max-height: 28%` 半透明毛玻璃卡片）顯示放大字體之「歡迎試用」（`clamp(20px,8.6vw,60px)`）、「掃碼體驗鄰伴」（`clamp(16px,7.6vw,50px)`，加粗至 `800`）與 `https://wcy.hk/neighbour/` 網址（`clamp(14px,5.8vw,38px)`，字重 `700`）及 SVG QR Code（一般桌面、手機 `390×844`、平板與管理工作台維持不變）。
+  - 升級 **LED 直屏展覽歡迎模式（`barrier57–58`／沿用 `frontend131` 970 項資產）**：在 LED 直屏及 `?led=1` 拉伸模式待機招呼期間自動加入微笑與眨眼／輕眨表情變化（VRM 與 Live2D 同步支援，關懷／對話結束時完整清零還原）；將鏡頭與投影改為完整全身取景（由頭至鞋尖與揮手手臂完整入鏡）；並隱藏居民對話框與模型註記，改為在數字人上層中下方（`z-index: 5`、`margin-bottom: 15dvh`、`max-height: 28%` 半透明毛玻璃卡片）顯示放大字體之「歡迎試用」（`clamp(20px,8.6vw,60px)`）、「掃碼體驗鄰伴」（`clamp(16px,7.6vw,50px)`，加粗至 `800`）與 `https://wcy.hk/neighbour/` 網址（`clamp(14px,5.8vw,38px)`，字重 `700`）及 SVG QR Code（一般桌面、手機 `390×844`、平板與管理工作台維持不變）；
+  - 修復 **LED 直屏 3D（VRM）數字人定時／重載後自動縮小問題（`barrier59`／`frontend132` 970 項資產）**：改用不受骨架姿勢影響的靜態 `geometry.boundingBox`、略過 `VRMC_springBone_collider` 與隱藏網格，並在直屏展示模式下依軀幹骨骼將水平取景寬度上限約束為身高 `0.36` 倍（避免於 `VRMModel` 重載或每小時刷新時快取到雙手平舉的 T-pose 寬度 `1.373m` 而將人物壓縮至畫面三分之一）；另以模組級 `WeakMap` 記錄及還原未接管前的 `camera.view` 並防護無效視口與 `aspect`，杜絕視圖重掛時 `setViewOffset` 雙重疊加縮小（實測兩款官方 VRM 模型無論 T-pose 或垂手皆穩定維持完整比例且與下方 QR 卡片自然協調）。
 - 主機：Render Free、Singapore、單實例（`autoDeploy: no`）；資料：Turso Free。
 - 本次說明文件更新不觸發 Render 重新部署，亦不更改任何線上運行程式或設定。
 
 ## 已核對甚麼？
 
-- 完整 5 項隔離驗收門檻通過：後端 pytest、Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 `frontend131`（970 項資產）、6 項 `tests/resident-led.test.cjs`＋`tests/resident-responsive.test.cjs` 單元測試及 `tests/resident-led-readability.browser.cjs` 瀏覽器 6 組 LED 解像度（含 `256×768` 與 `360×1080`）可讀性與零溢位實測通過。
-- 線上正式 HTTPS 入口與 33 項核心／入口／機械人控制資產（含沿用之 `frontend131` 入口資產、`resident-led-qr-card` 放大字體與全身取景規則、`/` `ledStretchToggle`、`/cloud/shell.js` `neighbour-led-stretch`、`/cloud/shell.css` `data-led-stretch`、機甲大師電腦版戰術 HUD `/cloud/robots`／`ep-fleet.js`／`ep-fleet.css`、`directApBox` / `connectDirectAp`、`/assets/onnx-3.8.1/` `'wasm-unsafe-eval'` CSP 與 `max-age=3600` 快取，以及 `/cloud/robot-assets/START-ROBOT-*.cmd` 下載）逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
+- 完整 5 項隔離驗收門檻通過：後端 pytest、Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 `frontend132` 隔離 `lint`/`typecheck`/`build`（970 項資產，`restore_errors: []`）、29 項動作與構圖單元測試（含 T-pose 寬幅、碰撞體過濾與重掛不疊加回歸測試）、兩款官方 VRM 實測及 `tests/resident-led-readability.browser.cjs` 通過。
+- 線上正式 HTTPS 入口與 33 項核心／入口／機械人控制資產（含重新編譯之 `frontend132` 入口資產、`resident-led-qr-card` 放大字體與穩定 VRM 全身取景規則、`/` `ledStretchToggle`、`/cloud/shell.js` `neighbour-led-stretch`、`/cloud/shell.css` `data-led-stretch`、機甲大師電腦版戰術 HUD `/cloud/robots`／`ep-fleet.js`／`ep-fleet.css`、`directApBox` / `connectDirectAp`、`/assets/onnx-3.8.1/` `'wasm-unsafe-eval'` CSP 與 `max-age=3600` 快取，以及 `/cloud/robot-assets/START-ROBOT-*.cmd` 下載）逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
 - Turso 全 13 項雜湊（含 `cloud_presentation` `revision 27`、`microphone_enabled: false` 與 `MB842_count: 1`）審批前後完全一致，歷史用量配額沒有減少。
 
 ## 驗收與限制
