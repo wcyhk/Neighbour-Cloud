@@ -24,7 +24,7 @@ async function main(){
    assert.ok(result.urlPx>=(viewport.width<=180?11:14),JSON.stringify(result))
    assert.equal(result.hasPath,true)
    assert.ok(Math.abs(result.qrSize[0]-result.qrSize[1])<=2&&result.qrSize[0]>=40,JSON.stringify(result))
-   assert.ok(result.zIndex>=5&&result.box[1]>=viewport.height*0.55&&result.box[3]<=viewport.height*0.90&&result.box[0]>=0&&result.box[2]<=viewport.width+1,JSON.stringify(result))
+   assert.ok(result.zIndex>=5&&result.box[1]>=18&&result.box[3]<=viewport.height*0.36&&result.box[0]>=0&&result.box[2]<=viewport.width+1,JSON.stringify(result))
    assert.ok(result.cardScrollWidth<=result.cardClientWidth+1&&result.scrollWidth<=viewport.width+1,JSON.stringify(result))
    checks.push({viewport,...result});assert.equal(requests,1);await context.close()
   }

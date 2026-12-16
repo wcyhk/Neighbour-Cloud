@@ -49,12 +49,12 @@ export function fullBodyLedFraming(bounds, viewport) {
   const height = bounds.bottom - bounds.top
   if (![width, height, viewport.width, viewport.height].every(value => Number.isFinite(value) && value > 0))
     return undefined
-  const scale = Math.min((viewport.width * 0.90) / width, (viewport.height * 0.86) / height)
+  const scale = Math.min((viewport.width * 0.90) / width, (viewport.height * 0.86) / height) * 1.5
   const centerX = (bounds.left + bounds.right) / 2
   return {
     scale,
     x: viewport.width / 2 - centerX * scale,
-    y: viewport.height * 0.03 - bounds.top * scale,
+    y: viewport.height * 0.16 - bounds.top * scale,
   }
 }
 

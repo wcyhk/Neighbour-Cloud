@@ -14,7 +14,7 @@ test('LED Live2D frames the entire character cleanly above the QR card without c
   const value=galleryFraming(model,{width:248,height:768},fallback,'user-own-model')
   const expected=fullBodyLedFraming({left:0,right:1000,top:0,bottom:2000},{width:248,height:768})
   assert.notEqual(value,fallback);assert.ok(Math.abs(value.scale-expected.scale)<1e-8)
-  assert.ok(value.y-1000*value.scale>=0&&value.y+1000*value.scale<=768*.92,'full Live2D body stays visible above QR card')
+  assert.ok(value.y-1000*value.scale>=768*.14&&value.y+1000*value.scale<=768*1.35,'enlarged 1.5x Live2D starts cleanly below top QR card')
   assert.deepEqual(model.internalModel.settings.json,{})
   global.innerWidth=1280;global.innerHeight=720;assert.equal(galleryFraming(model,{width:390,height:500},fallback,'user-own-model'),fallback)
   global.innerWidth=256;global.document.body.dataset.cloudView='settings';assert.equal(galleryFraming(model,{width:248,height:768},fallback),fallback)
@@ -35,7 +35,7 @@ test('VRM LED full-body projection fits entire model above the QR card, leaves p
   assert.ok(root.position.equals(before.position)&&root.scale.equals(before.scale),'view fitting must not disturb VRM physics transforms')
   assert.equal(camera.view?.enabled,true)
   const box=new three.Box3().setFromObject(model)
-  for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){const p=new three.Vector3(x,y,z).project(camera);assert.ok(Math.abs(p.x)<=1&&p.y>=-0.9&&p.y<=1,JSON.stringify(p))}
+  for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){const p=new three.Vector3(x,y,z).project(camera);assert.ok(Math.abs(p.x)<=1.5&&p.y>=-1.6&&p.y<=0.72,JSON.stringify(p))}
   const position=root.position.clone(),scale=root.scale.clone()
   for(let i=0;i<500;i++)fit.update({scene:model},camera)
   assert.ok(root.position.equals(position)&&root.scale.equals(scale));assert.ok(camera.position.equals(before.camera)&&camera.quaternion.equals(before.quaternion))
@@ -68,8 +68,8 @@ test('VRM LED framing ignores T-pose arm width, spring colliders and remount com
   const footP=bones.leftFoot.getWorldPosition(new three.Vector3()).project(camera)
   const bodyFrac=(headP.y-footP.y)/2
   const topFrac=(1-headP.y)/2
-  assert.ok(bodyFrac>=0.55&&bodyFrac<=0.88,`LED VRM full body height ${bodyFrac} must not shrink to ~0.30`)
-  assert.ok(topFrac>=0&&topFrac<=0.15&&footP.y>=-0.76,`head (${topFrac}) and feet (${footP.y}) stay inside LED viewport`)
+  assert.ok(bodyFrac>=0.75&&bodyFrac<=1.25,`LED VRM 1.5x height ${bodyFrac} stays enlarged without T-pose shrinking`)
+  assert.ok(topFrac>=0.15&&topFrac<=0.45,`head (${topFrac}) stays cleanly below top QR card`)
   const fit2=exports.residentVrmDisplay()
   fit2.update(vrm,camera)
   assert.equal(JSON.stringify(camera.view),view1,'remounting residentVrmDisplay without prior restore must not compound camera zoom-out')

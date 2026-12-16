@@ -56,7 +56,7 @@ test('LED exhibition mode fits full body and drives VRM and Live2D smile + blink
    assert.equal(isLedExhibitionViewport(),expected,`${w}x${h}`)
   }
   const full=fullBodyLedFraming({left:-50,right:50,top:-100,bottom:100},{width:256,height:768})
-  assert.ok(full&&-100*full.scale+full.y>=0&&100*full.scale+full.y<=768*.92,'full body fits above bottom QR card')
+  assert.ok(full&&-100*full.scale+full.y>=768*.14&&full.scale>Math.min(256*.9/100,768*.86/200)*1.45,'enlarged 1.5x framing starts below top QR card')
   global.document.body.dataset.cloudView='settings';assert.equal(isLedExhibitionViewport(),false)
  }finally{Object.assign(global,previous)}
 
@@ -103,7 +103,7 @@ test('LED exhibition full-body framing keeps entire Live2D geometry inside canva
   const fit=galleryFraming(model,{width:256,height:768},{scale:1,x:0,y:0},'unaltered-model')
   const minX=(0-500)*fit.scale+fit.x,maxX=(1000-500)*fit.scale+fit.x
   const minY=(0-1000)*fit.scale+fit.y,maxY=(2000-1000)*fit.scale+fit.y
-  assert.ok(minX>=0&&maxX<=256&&minY>=0&&maxY<=768*.92,'entire character stays visible above bottom QR card')
+  assert.ok(minY>=768*.14&&(maxX-minX)>256*1.2&&maxY<=768*1.35,'enlarged 1.5x Live2D character starts cleanly below top QR card')
   assert.deepEqual(model.internalModel.settings.json,{})
  }finally{Object.assign(global,previous)}
 })

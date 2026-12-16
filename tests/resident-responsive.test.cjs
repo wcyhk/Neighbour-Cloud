@@ -28,7 +28,7 @@ test('responsive upper-body close-up is larger than whole-body fit and preserves
     }
     global.innerWidth=256; global.innerHeight=768
     const ledFit=galleryFraming(model,{width:256*.9,height:768*.9},fallback,'original-user-model')
-    assert.ok(ledFit.y-1000*ledFit.scale>=0&&ledFit.y+1000*ledFit.scale<=768*.9*.92,'LED frames full body above QR card')
+    assert.ok(ledFit.y-1000*ledFit.scale>=768*.9*.14&&ledFit.scale>Math.min(256*.9*.9/1000,768*.9*.86/2000)*1.45,'LED enlarges character 1.5x below top QR card')
     global.document.body.dataset.cloudView='settings'
     assert.equal(display.isAdaptiveResident(),false)
     assert.equal(galleryFraming(model,{width:300,height:400},fallback,'original-user-model'),fallback)
