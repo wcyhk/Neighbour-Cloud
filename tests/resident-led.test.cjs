@@ -44,3 +44,37 @@ test('VRM LED full-body projection fits entire model above the QR card, leaves p
   assert.equal(camera.view,null)
  }finally{Object.assign(global,original)}
 })
+test('VRM LED framing ignores T-pose arm width, spring colliders and remount compounding on portrait LED',async()=>{
+ const ts=require(path.resolve('.vendor/airi/node_modules/typescript')),three=createRequire(path.resolve('.vendor/airi/packages/stage-ui-three/package.json'))('three')
+ const exports={},doc={body:{dataset:{cloudView:'resident'}}},display=await load('airi_overlay/resident-display.js'),gesture=await load('airi_overlay/resident-gestures.js'),gaze=await load('airi_overlay/resident-gaze-state.js')
+ const original={document:global.document,innerWidth:global.innerWidth,innerHeight:global.innerHeight}
+ global.document=doc;global.innerWidth=360;global.innerHeight=1080
+ try{
+  const scope={exports,require:id=>id==='three'?three:id.includes('resident-display')?display:id.includes('gaze-state')?gaze:gesture,document:doc,innerWidth:360,innerHeight:1080}
+  vm.runInContext(ts.transpileModule(fs.readFileSync('airi_overlay/cloud-vrm-gestures.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,vm.createContext(scope))
+  const model=new three.Group()
+  const bodyMesh=new three.Mesh(new three.BoxGeometry(1.4,1.6,.28),new three.MeshBasicMaterial());bodyMesh.position.set(0,0.8,0)
+  const colliderMesh=new three.Mesh(new three.BoxGeometry(4,2,2),new three.MeshBasicMaterial());colliderMesh.name='VRMC_springBone_collider_torso';colliderMesh.position.set(0,1,0)
+  model.add(bodyMesh,colliderMesh)
+  const bones={hips:new three.Object3D(),head:new three.Object3D(),leftFoot:new three.Object3D(),rightFoot:new three.Object3D()}
+  bones.hips.position.set(0,0.85,0);bones.head.position.set(0,1.5,0);bones.leftFoot.position.set(-0.08,0,0);bones.rightFoot.position.set(0.08,0,0)
+  model.add(bones.hips,bones.head,bones.leftFoot,bones.rightFoot);model.updateMatrixWorld(true)
+  const vrm={scene:model,humanoid:{getRawBoneNode:name=>bones[name]}}
+  const camera=new three.PerspectiveCamera(40,360/1080,.01,100);camera.position.set(0.08,1.15,-1.55);camera.lookAt(0,1.12,0);camera.updateMatrixWorld(true)
+  const fit1=exports.residentVrmDisplay()
+  fit1.update(vrm,camera)
+  const view1=JSON.stringify(camera.view)
+  const headP=bones.head.getWorldPosition(new three.Vector3()).project(camera)
+  const footP=bones.leftFoot.getWorldPosition(new three.Vector3()).project(camera)
+  const bodyFrac=(headP.y-footP.y)/2
+  const topFrac=(1-headP.y)/2
+  assert.ok(bodyFrac>=0.55&&bodyFrac<=0.88,`LED VRM full body height ${bodyFrac} must not shrink to ~0.30`)
+  assert.ok(topFrac>=0&&topFrac<=0.15&&footP.y>=-0.76,`head (${topFrac}) and feet (${footP.y}) stay inside LED viewport`)
+  const fit2=exports.residentVrmDisplay()
+  fit2.update(vrm,camera)
+  assert.equal(JSON.stringify(camera.view),view1,'remounting residentVrmDisplay without prior restore must not compound camera zoom-out')
+  global.innerWidth=1280;global.innerHeight=720;scope.innerWidth=1280;scope.innerHeight=720
+  fit2.update(vrm,camera)
+  assert.equal(camera.view,null)
+ }finally{Object.assign(global,original)}
+})

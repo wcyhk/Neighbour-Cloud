@@ -1,5 +1,5 @@
 import type { VRM } from '@pixiv/three-vrm'
-import type { Object3D, PerspectiveCamera } from 'three'
+import type { Mesh, Object3D, PerspectiveCamera } from 'three'
 
 import { Box3, Euler, Quaternion, Vector3 } from 'three'
 
@@ -10,14 +10,56 @@ import { bodyGestureOffsets, continuousWelcomeBody, createResidentMotionDirector
 const bones = ['head', 'chest', 'spine', 'leftShoulder', 'rightShoulder', 'leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm', 'leftHand', 'rightHand'] as const
 type GestureBone = typeof bones[number]
 const zero = [0, 0, 0]
+const unmanagedCameraViews = new WeakMap<PerspectiveCamera, PerspectiveCamera['view']>()
+
+function vrmFramingBounds(vrm: VRM, exhibition: boolean): Box3 {
+  const box = new Box3()
+  const childBox = new Box3()
+  vrm.scene.traverse((obj) => {
+    if (!obj.visible)
+      return
+    const mesh = obj as Mesh
+    if (!mesh.isMesh || !mesh.geometry || mesh.name.startsWith('VRMC_springBone_collider'))
+      return
+    if (!mesh.geometry.boundingBox)
+      mesh.geometry.computeBoundingBox()
+    if (!mesh.geometry.boundingBox)
+      return
+    childBox.copy(mesh.geometry.boundingBox)
+    childBox.applyMatrix4(mesh.matrixWorld)
+    box.union(childBox)
+  })
+  if (box.isEmpty())
+    return box
+  const height = box.max.y - box.min.y
+  if (!exhibition || !vrm.humanoid || !Number.isFinite(height) || height <= 0)
+    return box
+  const anchor = vrm.humanoid.getRawBoneNode?.('hips')
+    ?? vrm.humanoid.getRawBoneNode?.('spine')
+    ?? vrm.humanoid.getRawBoneNode?.('head')
+  const bonePos = anchor ? anchor.getWorldPosition(new Vector3()) : undefined
+  const centerX = bonePos && Number.isFinite(bonePos.x) ? bonePos.x : (box.min.x + box.max.x) / 2
+  const centerZ = bonePos && Number.isFinite(bonePos.z) ? bonePos.z : (box.min.z + box.max.z) / 2
+  const halfX = Math.min((box.max.x - box.min.x) / 2, height * 0.18)
+  const halfZ = Math.min((box.max.z - box.min.z) / 2, height * 0.12)
+  box.min.x = centerX - halfX
+  box.max.x = centerX + halfX
+  box.min.z = centerZ - halfZ
+  box.max.z = centerZ + halfZ
+  return box
+}
 
 /** Fit the projection only: changing model scale disturbs VRM spring physics. */
 export function residentVrmDisplay() {
   let fitted: { vrm: VRM, camera: PerspectiveCamera, beforeView: PerspectiveCamera['view'], afterView: string, cameraPosition: Vector3, cameraRotation: Quaternion, aspect: number, zoom: number, fov: number, width: number, height: number, exhibition: boolean } | undefined
   function restore() {
-    if (fitted && JSON.stringify(fitted.camera.view) === fitted.afterView) {
-      fitted.camera.view = fitted.beforeView ? { ...fitted.beforeView } : null
-      fitted.camera.updateProjectionMatrix()
+    if (fitted) {
+      const original = unmanagedCameraViews.has(fitted.camera) ? unmanagedCameraViews.get(fitted.camera) : fitted.beforeView
+      if (unmanagedCameraViews.has(fitted.camera) || JSON.stringify(fitted.camera.view) === fitted.afterView) {
+        fitted.camera.view = original ? { ...original } : null
+        fitted.camera.updateProjectionMatrix()
+      }
+      unmanagedCameraViews.delete(fitted.camera)
     }
     fitted = undefined
   }
@@ -29,6 +71,11 @@ export function residentVrmDisplay() {
       restore()
       return
     }
+    if (!Number.isFinite(camera.aspect) || camera.aspect <= 0
+      || !Number.isFinite(globalThis.innerWidth) || globalThis.innerWidth <= 0
+      || !Number.isFinite(globalThis.innerHeight) || globalThis.innerHeight <= 0) {
+      return
+    }
     if (fitted?.vrm === vrm && fitted.camera === camera && JSON.stringify(camera.view) === fitted.afterView
       && camera.position.equals(fitted.cameraPosition) && camera.quaternion.equals(fitted.cameraRotation)
       && camera.aspect === fitted.aspect && camera.zoom === fitted.zoom && camera.fov === fitted.fov
@@ -37,10 +84,16 @@ export function residentVrmDisplay() {
       return
     }
     restore()
+    if (unmanagedCameraViews.has(camera)) {
+      const original = unmanagedCameraViews.get(camera)
+      camera.view = original ? { ...original } : null
+      camera.updateProjectionMatrix()
+      unmanagedCameraViews.delete(camera)
+    }
     vrm.scene.updateMatrixWorld(true)
     camera.updateMatrixWorld(true)
     camera.updateProjectionMatrix()
-    const box = new Box3().setFromObject(vrm.scene)
+    const box = vrmFramingBounds(vrm, exhibition)
     if (box.isEmpty())
       return
     const projected = new Box3()
@@ -62,6 +115,7 @@ export function residentVrmDisplay() {
     if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 100)
       return
     const beforeView = camera.view ? { ...camera.view } : null
+    unmanagedCameraViews.set(camera, beforeView)
     const base = beforeView?.enabled ? beforeView : { fullWidth: globalThis.innerWidth, fullHeight: globalThis.innerWidth / camera.aspect, offsetX: 0, offsetY: 0, width: globalThis.innerWidth, height: globalThis.innerWidth / camera.aspect }
     const width = base.width / ratio
     const height = base.height / ratio

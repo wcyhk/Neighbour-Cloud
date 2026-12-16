@@ -246,8 +246,8 @@
     },
     {
       "path": "airi_overlay/cloud-vrm-gestures.ts",
-      "bytes": 11831,
-      "sha256": "2ddd7b948411dddc024a7fe55cee79292359e5b4465747686e5c0c2a6e39f64b"
+      "bytes": 14160,
+      "sha256": "1f1793b0bee238afd5c6e965b54085b0eb49b06c6953e34f50dbd1331e0374c6"
     },
     {
       "path": "airi_overlay/embedded-settings.ts",
@@ -856,8 +856,8 @@
     },
     {
       "path": "deploy/cloud/rollout.py",
-      "bytes": 9193,
-      "sha256": "a58d1272cba5cd77020500c7c34679d3d1508b1f9fb19ec0bcc1afe3686c86ee"
+      "bytes": 9198,
+      "sha256": "e11489e817f07c5c208507397779512c25e95de791078451614065819564551a"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",
