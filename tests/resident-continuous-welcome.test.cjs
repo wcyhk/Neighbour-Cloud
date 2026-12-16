@@ -29,7 +29,8 @@ test('native VRM varies arm poses, rests while listening, and restores hidden or
   bones.rightUpperArm.quaternion.setFromEuler(new three.Euler(.1, .2, 1.1))
   bones.leftUpperArm.quaternion.setFromEuler(new three.Euler(.1, -.2, -1.1))
   const baseline=Object.fromEntries(names.map(n=>[n,bones[n].quaternion.clone()]))
-  const vrm={humanoid:{getNormalizedBoneNode:n=>bones[n]}},run=()=>{for(let i=0;i<100;i++)motion.update(vrm,1/60)},motion=exports.residentVrmGesture()
+  const expressions={}
+  const vrm={humanoid:{getNormalizedBoneNode:n=>bones[n]},expressionManager:{expressionMap:{happy:{},blinkLeft:{},blinkRight:{}},setValue:(k,v)=>{expressions[k]=v}}},run=()=>{for(let i=0;i<100;i++)motion.update(vrm,1/60)},motion=exports.residentVrmGesture()
   motion.update(vrm,1/60);now+=1200;run();assert.ok(bones.rightLowerArm.quaternion.angleTo(new three.Quaternion())>.1,'no active dialogue must still wave')
   const angles=gesture.continuousWelcomeBody(1200).rightUpperArm.map(n=>n*Math.PI/180)
   assert.ok(bones.rightUpperArm.quaternion.angleTo(new three.Quaternion().setFromEuler(new three.Euler(...angles)))<1e-5,'authored idle must not push waving hands out of the close-up')
@@ -40,20 +41,41 @@ test('native VRM varies arm poses, rests while listening, and restores hidden or
    assert.ok(bones.head.quaternion.angleTo(new three.Quaternion())>.0001,kind+' retains conversational head motion')
   }
   media.matches=true;motion.update(vrm,1/60);assert.ok(names.every(n=>bones[n].quaternion.angleTo(baseline[n])<1e-5))
+  assert.equal(expressions.happy||0,0,'reduced motion resets mascot smile')
   media.matches=false;delete scope.__NEIGHBOUR_RESIDENT_GESTURE__;run();doc.hidden=true;motion.update(vrm,1/60);assert.ok(names.every(n=>bones[n].quaternion.angleTo(baseline[n])<1e-5))
  }finally{global.document=previous}
 })
 
-test('extreme LED framing doubles source41 view size at both native and scaled CSS resolutions, without affecting ordinary phones or staff',async()=>{
- const {residentDisplayMagnification,isNarrowLedViewport}=await load('airi_overlay/resident-display.js')
+test('LED exhibition mode fits full body and drives VRM and Live2D smile + blink expressions, restoring cleanly',async()=>{
+ const {fullBodyLedFraming,isLedExhibitionViewport}=await load('airi_overlay/resident-display.js')
  const previous={document:global.document,innerWidth:global.innerWidth,innerHeight:global.innerHeight}
  try{
   global.document={body:{dataset:{cloudView:'resident'}}}
-  for(const [w,h,expected] of [[128,384,2],[256,768,2],[512,1536,2],[800,2400,2],[390,844,1],[768,1024,1],[1280,720,1],[0,768,1]]){
-   global.innerWidth=w;global.innerHeight=h;assert.equal(residentDisplayMagnification(),expected,`${w}x${h}`);assert.equal(isNarrowLedViewport(w,h),expected===2)
+  for(const [w,h,expected] of [[128,384,true],[256,768,true],[512,1536,true],[800,2400,true],[390,844,false],[768,1024,false],[1280,720,false]]){
+   global.innerWidth=w;global.innerHeight=h
+   assert.equal(isLedExhibitionViewport(),expected,`${w}x${h}`)
   }
-  global.innerWidth=256;global.innerHeight=768;global.document.body.dataset.cloudView='settings';assert.equal(residentDisplayMagnification(),1)
+  const full=fullBodyLedFraming({left:-50,right:50,top:-100,bottom:100},{width:256,height:768})
+  assert.ok(full&&-100*full.scale+full.y>=0&&100*full.scale+full.y<=768*.92,'full body fits above bottom QR card')
+  global.document.body.dataset.cloudView='settings';assert.equal(isLedExhibitionViewport(),false)
  }finally{Object.assign(global,previous)}
+
+ const ts=require(path.resolve('.vendor/airi/node_modules/typescript')),gesture=await load('airi_overlay/resident-gestures.js'),gaze=await load('airi_overlay/resident-gaze-state.js')
+ let now=3200;const exports={},media={matches:false},doc={hidden:false,body:{dataset:{cloudView:'resident'}}}
+ const scope={exports,require:id=>id.includes('gaze-state')?gaze:gesture,matchMedia:()=>media,document:doc,innerWidth:256,innerHeight:768,parent:global,performance:{now:()=>now}}
+ vm.runInContext(ts.transpileModule(fs.readFileSync('airi_overlay/cloud-gestures.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,vm.createContext(scope))
+ const ids=['ParamArmRA','ParamHandR','ParamEyeLSmile','ParamMouthForm','ParamEyeLOpen'],values={ParamArmRA:.1,ParamHandR:0,ParamEyeLSmile:0,ParamMouthForm:0,ParamEyeLOpen:1}
+ const model={getModel:()=>({parameters:{ids,minimumValues:[-1,-1,0,-1,0],maximumValues:[1,1,1,1,1]}}),getParameterValueById:k=>values[k],setParameterValueById:(k,v)=>{values[k]=v}}
+ const ctx={model,modelParameters:{value:Object.freeze({})}},plugin=exports.residentGesturePlugin()
+ const oldInner={doc:global.document,w:global.innerWidth,h:global.innerHeight,p:global.parent}
+ global.document=doc;global.innerWidth=256;global.innerHeight=768;global.parent=global
+ try{
+  for(let i=0;i<30;i++){now=3150+i*10;plugin(ctx)}
+  assert.ok(values.ParamEyeLSmile>0.1,'Live2D mascot smiles in LED mode')
+  assert.ok(values.ParamEyeLOpen<0.95,'Live2D mascot blinks in LED mode')
+  media.matches=true;plugin(ctx)
+  assert.ok(Math.abs(values.ParamEyeLOpen-1)<1e-6,'reduced motion restores open eyes')
+ }finally{global.document=oldInner.doc;global.innerWidth=oldInner.w;global.innerHeight=oldInner.h;global.parent=oldInner.p}
 })
 
 test('Live2D arm rig greets gently, restores reduced motion, and never writes nonexistent arms',async()=>{
@@ -71,7 +93,7 @@ test('Live2D arm rig greets gently, restores reduced motion, and never writes no
  media.matches=true;plugin(ctx);assert.ok(Math.abs(values.ParamArmRA-.1)<1e-7)
 })
 
-test('2x LED close-up centres an off-centre Live2D head instead of a wide lower-body accessory',async()=>{
+test('LED exhibition full-body framing keeps entire Live2D geometry inside canvas above QR card without altering model metadata',async()=>{
  const {galleryFraming}=await load('airi_overlay/gallery-fit.js')
  const previous={document:global.document,innerWidth:global.innerWidth,innerHeight:global.innerHeight}
  try{
@@ -79,7 +101,9 @@ test('2x LED close-up centres an off-centre Live2D head instead of a wide lower-
   const vertices=[[100,0,300,0,300,500,100,500],[0,800,1000,800,1000,2000,0,2000]]
   const model={internalModel:{width:1000,height:2000,settings:{json:{}},coreModel:{getDrawableCount:()=>2,getDrawableOpacity:()=>1},getDrawableVertices:i=>vertices[i],localTransform:{apply:p=>p}}}
   const fit=galleryFraming(model,{width:256,height:768},{scale:1,x:0,y:0},'unaltered-model')
-  assert.ok(Math.abs((200-500)*fit.scale+fit.x-128)<1e-7,'head should be centred without changing original model')
+  const minX=(0-500)*fit.scale+fit.x,maxX=(1000-500)*fit.scale+fit.x
+  const minY=(0-1000)*fit.scale+fit.y,maxY=(2000-1000)*fit.scale+fit.y
+  assert.ok(minX>=0&&maxX<=256&&minY>=0&&maxY<=768*.92,'entire character stays visible above bottom QR card')
   assert.deepEqual(model.internalModel.settings.json,{})
  }finally{Object.assign(global,previous)}
 })

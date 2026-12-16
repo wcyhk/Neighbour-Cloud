@@ -1,7 +1,7 @@
 import type { MotionManagerPlugin } from './composables/live2d/motion-manager'
 
 import { readResidentGaze, ResidentGazeFilter } from './resident-gaze-state.js'
-import { continuousWelcomeLive2d, createResidentMotionDirector, gestureOffsets, isMascotLedMode, live2dGestureOffsets, residentAmbientOffsets } from './resident-gestures.js'
+import { continuousWelcomeLive2d, createResidentMotionDirector, gestureOffsets, isMascotLedMode, live2dGestureOffsets, mascotFaceOffsets, residentAmbientOffsets } from './resident-gestures.js'
 
 export function residentGesturePlugin(): MotionManagerPlugin {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -37,7 +37,18 @@ export function residentGesturePlugin(): MotionManagerPlugin {
     const welcome = document.body?.dataset?.cloudView === 'resident' && !document.hidden && !reduced.matches
       ? continuousWelcomeLive2d(now, plan.kind === 'care', plan)
       : undefined
-    const limbs = welcome ? { ...(offsets ? live2dGestureOffsets(gesture, performance.now()) : undefined), ...welcome } : offsets ? live2dGestureOffsets(gesture, performance.now()) : undefined
+    const face = !document.hidden && !reduced.matches ? mascotFaceOffsets(now, plan.kind, mascot, plan) : undefined
+    const faceLimbs = face
+      ? {
+          ParamEyeLSmile: face.smile * 0.75,
+          ParamEyeRSmile: face.smile * 0.75,
+          ParamMouthForm: face.smile * 0.6,
+          ...(face.blinkLeft > 0.01 ? { ParamEyeLOpen: -face.blinkLeft } : {}),
+          ...(face.blinkRight > 0.01 ? { ParamEyeROpen: -face.blinkRight } : {}),
+        }
+      : undefined
+    const baseLimbs = welcome ? { ...(offsets ? live2dGestureOffsets(gesture, performance.now()) : undefined), ...welcome } : offsets ? live2dGestureOffsets(gesture, performance.now()) : undefined
+    const limbs = baseLimbs || faceLimbs ? { ...baseLimbs, ...faceLimbs } : undefined
     const ambient = welcome ? residentAmbientOffsets(now, plan.kind, !!gaze, mascot, plan) : undefined
     for (const [name, previous] of poses) {
       if (Math.abs(ctx.model.getParameterValueById(name) - previous.after) < 1e-6)
@@ -61,9 +72,10 @@ export function residentGesturePlugin(): MotionManagerPlugin {
         const before = ctx.model.getParameterValueById(id)
         if (![min, max, before, amount].every(Number.isFinite) || max <= min)
           continue
-        // Live2D arm ranges vary by author. A full-range generic lift can
-        // select an extreme pose; ease in a small modulation of the native pose.
-        const target = (max - min) * 0.08 * Math.max(-1, Math.min(1, amount))
+        // Live2D arm ranges vary by author; ease in a small arm modulation,
+        // while facial smile/blink weights map directly across eye/mouth range.
+        const weight = /^Param(?:Eye|Mouth)/i.test(id) ? 1 : 0.08
+        const target = (max - min) * weight * Math.max(-1, Math.min(1, amount))
         const prior = limbOffsets.get(id) || 0
         const offset = prior + (target - prior) * (1 - Math.exp(-8 * dt))
         limbOffsets.set(id, offset)

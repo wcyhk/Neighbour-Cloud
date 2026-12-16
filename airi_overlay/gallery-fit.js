@@ -1,4 +1,4 @@
-import { isAdaptiveResident, residentDisplayMagnification, upperBodyFraming } from './resident-display.js'
+import { fullBodyLedFraming, isAdaptiveResident, isLedExhibitionViewport, residentDisplayMagnification, upperBodyFraming } from './resident-display.js'
 
 // Opt-in framing for reviewed gallery archives. Native/user models keep AIRI's
 // existing framing unless their runtime manifest explicitly asks for this fit.
@@ -23,10 +23,11 @@ export function installGalleryMouthAlias(model) {
 export function galleryFraming(model, viewport, fallback, modelId) {
   const internal = model?.internalModel
   const adaptive = isAdaptiveResident()
+  const exhibition = isLedExhibitionViewport()
   // Original MoFox archive cannot be altered under its terms. Fit its verified
   // immutable content ID at view time instead of changing the author's files.
   const originalMofox = typeof modelId === 'string' && /^(?:cloud-live2d-|display-model-sha256-live2d-zip-)8b93e71f792d13de4588c99b7c469e82f3f0e6cc9389257780812b5dafaa5c31$/.test(modelId)
-  if (!internal || (!adaptive && internal.settings?.json?.Neighbour?.fit !== 'visible-contain-v1' && !originalMofox))
+  if (!internal || (!adaptive && !exhibition && internal.settings?.json?.Neighbour?.fit !== 'visible-contain-v1' && !originalMofox))
     return fallback
   let bounds = cache.get(model)
   if (!bounds) {
@@ -58,6 +59,10 @@ export function galleryFraming(model, viewport, fallback, modelId) {
     const focusX = upper.length ? (upper[middle] + upper[Math.max(0, middle - (upper.length % 2 === 0 ? 1 : 0))]) / 2 : (left + right) / 2
     bounds = { left, right, top, bottom, focusX }
     cache.set(model, bounds)
+  }
+  if (exhibition) {
+    const fit = fullBodyLedFraming(bounds, viewport)
+    return fit ? { scale: fit.scale, x: fit.x + internal.width / 2 * fit.scale, y: fit.y + internal.height / 2 * fit.scale } : fallback
   }
   if (adaptive) {
     const magnification = residentDisplayMagnification()

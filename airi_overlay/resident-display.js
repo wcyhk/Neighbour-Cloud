@@ -23,11 +23,39 @@ export function isAdaptiveResident() {
 export function isNarrowLedViewport(width, height) {
   return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 && width / height <= 0.4
 }
+export function isLedExhibitionViewport() {
+  if (globalThis.document?.body?.dataset?.cloudView !== 'resident')
+    return false
+  if (isNarrowLedViewport(globalThis.innerWidth, globalThis.innerHeight))
+    return true
+  try {
+    return Boolean(globalThis.parent && globalThis.parent !== globalThis && globalThis.parent.document?.body?.hasAttribute?.('data-led-stretch'))
+  }
+  catch {
+    return false
+  }
+}
 export function residentDisplayMagnification() {
-  return globalThis.document?.body?.dataset?.cloudView === 'resident'
-    && isNarrowLedViewport(globalThis.innerWidth, globalThis.innerHeight)
-    ? 2
-    : 1
+  return 1
+}
+
+/**
+ * Full-body LED exhibition framing: fit entire digital human (head to shoes + waving arms) above the bottom QR card.
+ * @param {{left:number,right:number,top:number,bottom:number}} bounds
+ * @param {{width:number,height:number}} viewport
+ */
+export function fullBodyLedFraming(bounds, viewport) {
+  const width = bounds.right - bounds.left
+  const height = bounds.bottom - bounds.top
+  if (![width, height, viewport.width, viewport.height].every(value => Number.isFinite(value) && value > 0))
+    return undefined
+  const scale = Math.min((viewport.width * 0.90) / width, (viewport.height * 0.86) / height)
+  const centerX = (bounds.left + bounds.right) / 2
+  return {
+    scale,
+    x: viewport.width / 2 - centerX * scale,
+    y: viewport.height * 0.03 - bounds.top * scale,
+  }
 }
 
 /**

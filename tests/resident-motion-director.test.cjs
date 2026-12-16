@@ -44,3 +44,13 @@ test('LED mascot mode continuously alternates left/right greeting waves when idl
  assert.equal(d.update(32000,{kind:'care',start:32000,duration:3300,continuous:true},false,true).kind,'care')
  assert.equal(d.update(36000,undefined,false,true).action,'rest')
 })
+
+test('mascotFaceOffsets provides warm smile, blinks and wink in mascot mode, and turns off in care or normal view',async()=>{
+ const {mascotFaceOffsets}=await load()
+ assert.equal(mascotFaceOffsets(100,'idle',false,{action:'wave',side:'right',amount:1}),undefined)
+ assert.equal(mascotFaceOffsets(100,'care',true,{action:'wave',side:'right',amount:1}),undefined)
+ const peak=mascotFaceOffsets(1600,'idle',true,{action:'wave',side:'right',amount:1})
+ assert.ok(peak.smile>=0.65&&peak.blinkRight>0.7&&peak.blinkLeft<0.1,'wink during wave peak')
+ const blink=mascotFaceOffsets(3210,'idle',true,{action:'rest',side:'right',amount:0})
+ assert.ok(blink.smile>=0.35&&blink.blinkLeft>0.7&&blink.blinkRight>0.7,'periodic blink while smiling')
+})

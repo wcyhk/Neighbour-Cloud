@@ -3,9 +3,9 @@ import type { Object3D, PerspectiveCamera } from 'three'
 
 import { Box3, Euler, Quaternion, Vector3 } from 'three'
 
-import { isAdaptiveResident, residentDisplayMagnification, upperBodyFraming } from './resident-display.js'
+import { fullBodyLedFraming, isAdaptiveResident, isLedExhibitionViewport, residentDisplayMagnification, upperBodyFraming } from './resident-display.js'
 import { readResidentGaze } from './resident-gaze-state.js'
-import { bodyGestureOffsets, continuousWelcomeBody, createResidentMotionDirector, gestureOffsets, isMascotLedMode, residentAmbientOffsets } from './resident-gestures.js'
+import { bodyGestureOffsets, continuousWelcomeBody, createResidentMotionDirector, gestureOffsets, isMascotLedMode, mascotFaceOffsets, residentAmbientOffsets } from './resident-gestures.js'
 
 const bones = ['head', 'chest', 'spine', 'leftShoulder', 'rightShoulder', 'leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm', 'leftHand', 'rightHand'] as const
 type GestureBone = typeof bones[number]
@@ -13,7 +13,7 @@ const zero = [0, 0, 0]
 
 /** Fit the projection only: changing model scale disturbs VRM spring physics. */
 export function residentVrmDisplay() {
-  let fitted: { vrm: VRM, camera: PerspectiveCamera, beforeView: PerspectiveCamera['view'], afterView: string, cameraPosition: Vector3, cameraRotation: Quaternion, aspect: number, zoom: number, fov: number, width: number, height: number } | undefined
+  let fitted: { vrm: VRM, camera: PerspectiveCamera, beforeView: PerspectiveCamera['view'], afterView: string, cameraPosition: Vector3, cameraRotation: Quaternion, aspect: number, zoom: number, fov: number, width: number, height: number, exhibition: boolean } | undefined
   function restore() {
     if (fitted && JSON.stringify(fitted.camera.view) === fitted.afterView) {
       fitted.camera.view = fitted.beforeView ? { ...fitted.beforeView } : null
@@ -24,14 +24,16 @@ export function residentVrmDisplay() {
   function update(vrm: VRM, camera?: PerspectiveCamera) {
     if (!camera)
       return
-    if (!isAdaptiveResident()) {
+    const exhibition = isLedExhibitionViewport()
+    if (!isAdaptiveResident() && !exhibition) {
       restore()
       return
     }
     if (fitted?.vrm === vrm && fitted.camera === camera && JSON.stringify(camera.view) === fitted.afterView
       && camera.position.equals(fitted.cameraPosition) && camera.quaternion.equals(fitted.cameraRotation)
       && camera.aspect === fitted.aspect && camera.zoom === fitted.zoom && camera.fov === fitted.fov
-      && globalThis.innerWidth === fitted.width && globalThis.innerHeight === fitted.height) {
+      && globalThis.innerWidth === fitted.width && globalThis.innerHeight === fitted.height
+      && fitted.exhibition === exhibition) {
       return
     }
     restore()
@@ -49,9 +51,10 @@ export function residentVrmDisplay() {
       }
     }
     const magnification = residentDisplayMagnification()
-    const head = magnification > 1 ? vrm.humanoid?.getNormalizedBoneNode?.('head') : undefined
-    const focusX = head?.getWorldPosition(new Vector3()).project(camera).x
-    const fit = upperBodyFraming({ left: projected.min.x, right: projected.max.x, top: -projected.max.y, bottom: -projected.min.y }, { width: 2, height: 2 }, magnification, focusX)
+    const box2d = { left: projected.min.x, right: projected.max.x, top: -projected.max.y, bottom: -projected.min.y }
+    const fit = exhibition
+      ? fullBodyLedFraming(box2d, { width: 2, height: 2 })
+      : upperBodyFraming(box2d, { width: 2, height: 2 }, magnification, undefined)
     if (!fit)
       return
     const ratio = fit.scale
@@ -66,7 +69,7 @@ export function residentVrmDisplay() {
     camera.setViewOffset(base.fullWidth, base.fullHeight, base.offsetX + (center.x + 1) * base.width / 2 - width / 2, base.offsetY + (1 - center.y) * base.height / 2 - height / 2, width, height)
     camera.aspect = aspect
     camera.updateProjectionMatrix()
-    fitted = { vrm, camera, beforeView, afterView: JSON.stringify(camera.view), cameraPosition: camera.position.clone(), cameraRotation: camera.quaternion.clone(), aspect, zoom: camera.zoom, fov: camera.fov, width: globalThis.innerWidth, height: globalThis.innerHeight }
+    fitted = { vrm, camera, beforeView, afterView: JSON.stringify(camera.view), cameraPosition: camera.position.clone(), cameraRotation: camera.quaternion.clone(), aspect, zoom: camera.zoom, fov: camera.fov, width: globalThis.innerWidth, height: globalThis.innerHeight, exhibition }
   }
   return { update, restore }
 }
@@ -81,7 +84,17 @@ export function residentVrmGesture() {
   let currentVrm: VRM | undefined
   let director = createResidentMotionDirector()
   let eyePose: { vrm: VRM, auto: boolean, yaw: number, pitch: number } | undefined
+  const appliedExpressions = new Set<string>()
   const gazeOffset = new Vector3()
+  function clearExpressions() {
+    if (!currentVrm?.expressionManager || !appliedExpressions.size) {
+      appliedExpressions.clear()
+      return
+    }
+    for (const name of appliedExpressions)
+      currentVrm.expressionManager.setValue(name, 0)
+    appliedExpressions.clear()
+  }
   function restore() {
     for (const [bone, pose] of poses) {
       if (bone.quaternion.equals(pose.after))
@@ -89,6 +102,7 @@ export function residentVrmGesture() {
     }
     poses.clear()
     gazeOffset.set(0, 0, 0)
+    clearExpressions()
     if (eyePose?.vrm.lookAt) {
       eyePose.vrm.lookAt.autoUpdate = eyePose.auto
       eyePose.vrm.lookAt.yaw = eyePose.yaw
@@ -114,6 +128,39 @@ export function residentVrmGesture() {
     const plan = director.update(now, gesture, !!gaze, mascot)
     const welcome = document.body?.dataset?.cloudView === 'resident' ? continuousWelcomeBody(now, plan.kind === 'care', vrm.meta?.metaVersion, plan) : undefined
     const ambient = welcome ? residentAmbientOffsets(now, plan.kind, !!gaze, mascot, plan) : undefined
+    const face = mascotFaceOffsets(now, plan.kind, mascot, plan)
+    if (face && vrm.expressionManager) {
+      const exprMap = vrm.expressionManager.expressionMap || {}
+      const hasExpr = (name: string) => Boolean(exprMap[name])
+      const next = new Map<string, number>()
+      const smileName = hasExpr('happy') ? 'happy' : hasExpr('joy') ? 'joy' : ''
+      if (smileName)
+        next.set(smileName, face.smile)
+      if (hasExpr('blinkLeft') && hasExpr('blinkRight')) {
+        if (face.blinkLeft > 0.01)
+          next.set('blinkLeft', face.blinkLeft)
+        if (face.blinkRight > 0.01)
+          next.set('blinkRight', face.blinkRight)
+      }
+      else if (hasExpr('blink')) {
+        const blink = Math.max(face.blinkLeft, face.blinkRight)
+        if (blink > 0.01)
+          next.set('blink', blink)
+      }
+      for (const prev of [...appliedExpressions]) {
+        if (!next.has(prev)) {
+          vrm.expressionManager.setValue(prev, 0)
+          appliedExpressions.delete(prev)
+        }
+      }
+      for (const [name, value] of next) {
+        vrm.expressionManager.setValue(name, value)
+        appliedExpressions.add(name)
+      }
+    }
+    else {
+      clearExpressions()
+    }
     const scan = gesture?.kind === 'idle' && gaze ? 0 : 1
     const dt = Number.isFinite(deltaSeconds) ? Math.max(0, Math.min(1 / 15, deltaSeconds)) : 1 / 60
     const blend = 1 - Math.exp(-9 * dt)

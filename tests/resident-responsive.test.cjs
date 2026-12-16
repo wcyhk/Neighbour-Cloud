@@ -14,7 +14,7 @@ test('responsive upper-body close-up is larger than whole-body fit and preserves
     const model={internalModel:{width:1000,height:2000,settings:{json:{}},coreModel:{getDrawableCount:()=>1,getDrawableOpacity:()=>1},getDrawableVertices:()=>[0,0,1000,2000],localTransform:{apply:p=>p}}}
     const fallback=Object.freeze({scale:9,x:400,y:-200})
     global.document={body:{dataset:{cloudView:'resident'}}}
-    for (const [width,height] of [[256,768],[390,844],[768,1024],[1024,1366],[768,256]]) {
+    for (const [width,height] of [[390,844],[768,1024],[1024,1366],[768,256]]) {
       global.innerWidth=width; global.innerHeight=height
       assert.equal(display.isAdaptiveResident(),true)
       const fit=galleryFraming(model,{width:width*.9,height:height*.9},fallback,'original-user-model')
@@ -23,9 +23,12 @@ test('responsive upper-body close-up is larger than whole-body fit and preserves
       assert.ok(fit.scale>fullScale*1.5,`${width}x${height} must visibly enlarge the torso`)
       const top=fit.y-1000*fit.scale
       assert.ok(Math.abs(top-height*.9*.04)<1e-8,'head starts near the upper edge')
-      assert.ok(top+1200*fit.scale/display.residentDisplayMagnification()<=height*.9*.9,'ordinary upper-body fit remains; extreme LED adds its requested 2x close-up')
+      assert.ok(top+1200*fit.scale/display.residentDisplayMagnification()<=height*.9*.9,'ordinary upper-body fit remains on phone/tablet/landscape strip')
       assert.deepEqual(model.internalModel.settings.json,{})
     }
+    global.innerWidth=256; global.innerHeight=768
+    const ledFit=galleryFraming(model,{width:256*.9,height:768*.9},fallback,'original-user-model')
+    assert.ok(ledFit.y-1000*ledFit.scale>=0&&ledFit.y+1000*ledFit.scale<=768*.9*.92,'LED frames full body above QR card')
     global.document.body.dataset.cloudView='settings'
     assert.equal(display.isAdaptiveResident(),false)
     assert.equal(galleryFraming(model,{width:300,height:400},fallback,'original-user-model'),fallback)

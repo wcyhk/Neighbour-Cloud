@@ -181,8 +181,8 @@
     },
     {
       "path": "airi_overlay/cloud-gestures.ts",
-      "bytes": 5402,
-      "sha256": "403018625879dc8b6aab47275745920451030f277a0fb1d9a46aac6f7d7c5f7f"
+      "bytes": 6057,
+      "sha256": "52934ab263b6038737b04250548c47c97cb47846aff38724ff6f4db4c4f7d2cc"
     },
     {
       "path": "airi_overlay/cloud-model-gallery.json",
@@ -246,8 +246,8 @@
     },
     {
       "path": "airi_overlay/cloud-vrm-gestures.ts",
-      "bytes": 10086,
-      "sha256": "1111f63063d78da4d54a68463cb25c454f32d41fbce15e2f2b43796a7e440f8e"
+      "bytes": 11831,
+      "sha256": "2ddd7b948411dddc024a7fe55cee79292359e5b4465747686e5c0c2a6e39f64b"
     },
     {
       "path": "airi_overlay/embedded-settings.ts",
@@ -361,8 +361,8 @@
     },
     {
       "path": "airi_overlay/gallery-fit.js",
-      "bytes": 3604,
-      "sha256": "22a5587a5c8e34d81e2891931fa560d10aaf4cf7eb51798b6981c9a1e6e00bbd"
+      "bytes": 3924,
+      "sha256": "da3d14c5e9a42d27e0e09dba2a6f4708ecb6e9e4d02adc1f4170bfa4f3f578c6"
     },
     {
       "path": "airi_overlay/local-connection-error.ts",
@@ -436,8 +436,8 @@
     },
     {
       "path": "airi_overlay/resident-display.js",
-      "bytes": 2440,
-      "sha256": "2da18cc543b86c860b273e4f6ab2f7a1cfc7865010abd981f709ee763ae87b08"
+      "bytes": 3490,
+      "sha256": "d28ba3642810d956dcba96a807ed270d4c91c60c4d601ad7466e931f921f60e3"
     },
     {
       "path": "airi_overlay/resident-entry.js",
@@ -461,8 +461,8 @@
     },
     {
       "path": "airi_overlay/resident-gestures.js",
-      "bytes": 16621,
-      "sha256": "76a6dc79206db9d7585c15b70db54f98efb2ba55c59c3afa1cda9c4280417338"
+      "bytes": 17980,
+      "sha256": "d33a2b5e9edb5f313dd2f747c399ad7d7c81f52d2481b0a9913491b06b1b1726"
     },
     {
       "path": "airi_overlay/resident-hand.js",
@@ -486,8 +486,8 @@
     },
     {
       "path": "airi_overlay/resident-panel.css",
-      "bytes": 18252,
-      "sha256": "31813bcef423b15507ed1104fe9729fd0dd586e2f4c02e680db43603ba3ba0bc"
+      "bytes": 21244,
+      "sha256": "1edd87a2ae5a374e00e30279511233a6906e86b029afe550cf876a5b9f6b44f3"
     },
     {
       "path": "airi_overlay/resident-pcm.js",
@@ -506,8 +506,8 @@
     },
     {
       "path": "airi_overlay/resident-service-panel.vue",
-      "bytes": 38124,
-      "sha256": "7ad931d20ff33f3d1cd4e620aba08ed88a7c0da71d0163c47b1a58d793a1d811"
+      "bytes": 43319,
+      "sha256": "1634be05ad5561c0f3f4a73f5dca93b864e34208b3b5523b5e38b5526691c254"
     },
     {
       "path": "airi_overlay/resident-session.js",
@@ -856,8 +856,8 @@
     },
     {
       "path": "deploy/cloud/rollout.py",
-      "bytes": 9191,
-      "sha256": "d2602a2a40dc16f294f842c7f477fac7dffb0b67c1e89b3553059e492f3687c3"
+      "bytes": 9193,
+      "sha256": "c0a510e895c8d261ec3d6fcf5a696d145e4fab2562218a8ec9aa0100b6d8acc4"
     },
     {
       "path": "deploy/cloud/runtime_storage.py",

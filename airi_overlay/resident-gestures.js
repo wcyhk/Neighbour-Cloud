@@ -187,6 +187,43 @@ export function residentAmbientOffsets(now, kind = 'idle', hasGaze = false, masc
     body: Math.sin(phase * 0.75) * 1.1 * strength,
   }
 }
+/**
+ * Friendly smile, natural blinks, and occasional wink in LED exhibition mascot mode.
+ * @param {number} now
+ * @param {string} [kind]
+ * @param {boolean} [mascot]
+ * @param {{action?:string,side?:string,amount?:number}|undefined} [plan]
+ */
+export function mascotFaceOffsets(now, kind = 'idle', mascot = false, plan) {
+  if (!mascot || kind === 'care' || !Number.isFinite(now) || now < 0)
+    return undefined
+  const waveAmt = plan?.action === 'wave' ? Math.max(0, Math.min(1, plan.amount || 0)) : 0
+  const smile = 0.38 + 0.30 * waveAmt
+  const cycle = now % 3100
+  const blinkIndex = Math.floor(now / 3100)
+  const blink = cycle < 220
+    ? Math.sin(Math.PI * (cycle / 220))
+    : (blinkIndex % 3 === 1 && cycle >= 320 && cycle < 520)
+        ? Math.sin(Math.PI * ((cycle - 320) / 200))
+        : 0
+  let blinkLeft = blink
+  let blinkRight = blink
+  if (plan?.action === 'wave' && waveAmt > 0.85 && Math.floor(now / 7400) % 2 === 0) {
+    const local = (now % 3700) - 1500
+    if (local >= 0 && local < 280) {
+      const wink = Math.sin(Math.PI * (local / 280)) * 0.85
+      if (plan.side === 'left')
+        blinkLeft = Math.max(blinkLeft, wink)
+      else
+        blinkRight = Math.max(blinkRight, wink)
+    }
+  }
+  return {
+    smile,
+    blinkLeft: Math.max(0, Math.min(1, blinkLeft)),
+    blinkRight: Math.max(0, Math.min(1, blinkRight)),
+  }
+}
 function settledGesture(gesture, now) {
   if (gesture?.continuous && ['greeting', 'agree', 'thanks', 'celebrate'].includes(gesture.kind) && now - gesture.start > gesture.duration)
     return { ...gesture, kind: 'speaking', start: gesture.start + gesture.duration, duration: durations.speaking }
