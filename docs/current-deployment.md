@@ -4,7 +4,7 @@
 
 - 正式入口：[鄰伴智慧社區平台](https://neighbour-yuenhk-live.onrender.com/)（短網址入口：`https://wcy.hk/neighbour/`）
 - 公開原始碼庫：[wcyhk/Neighbour-Cloud](https://github.com/wcyhk/Neighbour-Cloud)
-- 最近程式部署：2026-12-16，`0df95ae3f644871fd7ca1fc071257eb979129a90`（`led-mascot-wave-20261216-barrier56`，Deploy `dep-dcgsntajnfac73dtmt6g`，實例 `srv-dbii3qijnfac73cgabd0-fqzs9`）
+- 最近程式部署：2026-12-16，`b6d40a4d145dbced04035c6e43395d14c7e85c3e`（`led-exhibition-qr-20261216-barrier57`，Deploy `dep-dcgun5g473hc73cj5vj0`，實例 `srv-dbii3qijnfac73cgabd0-4p54l`）
 - 最近功能更新：
   - 公開 GitHub 原始碼庫（`wcyhk/Neighbour-Cloud`）與 `https://wcy.hk/neighbour/` 入口跳轉；
   - 自然情境動作與掌心朝向校準（`barrier46`）；
@@ -17,15 +17,15 @@
   - 更新載入畫面與「認識鄰伴」九大協助子功能狀態（`barrier53`）：將已檢收的 **赫淮斯托斯（HEPHAESTUS／機械工坊）** 轉為 **「已就緒」**（控制台與熱點直連遙控已就緒、仍須現場手動連機），並將 **波塞頓（POSEIDON）**、**得墨忒耳（DEMETER）**、**埃涅特（AETHER）** 與 **阿耳忒彌斯（ARTEMIS）** 統一標示為 **「規劃中」**（共 5 項已就緒＋4 項規劃中）；
   - 升級 EP 遙控駕駛介面為 **機甲大師電腦版全螢幕戰術 HUD（`barrier54`）**：點擊「開啟遙控」／「分割監看」自動進入全螢幕（維持滿版即時影像＋透明疊層 HUD）、滑鼠移至螢幕四邊（外圍 22%）可連續轉動雲台（回中央死區／移離即停，並於 `ep_runtime/console_session.py` 回傳即時 `gimbal_angles`）、實體鍵盤排列 `W/A/S/D`＋方向鍵移動、`Q/E` 左右轉向、`G` 切換自由雲台／跟隨、`1-4` 切換速度檔位、`F`／「按住發射激光」觸發安全紅外線激光（僅 `/infrared-warning`＋綠燈＋警告音，放開即停、絕不發射水晶彈），以及 `Space` 緊急停止；
   - 新增 **LED 直屏拉伸補償模式（`barrier55`）**：針對只能對直立 LED 屏輸出標準橫向 HDMI 畫面（如 `1920×1080`）並被控制器橫向壓扁的電腦，於頁頂加入 **「LED 直屏」** 切換掣及 `?led=1`（或自訂比例 `?led=256x768`／`?led=2:5`，以 `?led=0` 或「退出 LED 直屏」關閉並儲存至 `localStorage`），在瀏覽器內以精確直立 LED 比例排版並作橫向 `scaleX` 補償，無須重編前端即可恢復 1:1 正常人物比例與 LED 大字介面（同時保留一般桌面、手機與原生直屏不變）；
-  - 新增 **LED 直屏吉祥物左右不停打招呼揮手模式（`barrier56`／`frontend130` 970 項資產）**：當數字人處於直立或拉伸 LED 直屏展示模式待機時，自動持續左右手交替（每邊 3.4 秒揮手＋0.3 秒平滑換手，7.4 秒完整循環）並同步轉頭轉身面向左右兩側招呼經過訪客；聆聽、對話及關懷安撫期間即時維持平穩聆聽／關懷姿態，鏡頭偵測到正前方視線時頭軸自動居中回望，結束待機即恢復招手。一般桌面、手機、平板及管理預覽維持原本安靜待機。
+  - 新增 **LED 直屏吉祥物左右不停打招呼揮手模式（`barrier56`／`frontend130` 970 項資產）**：當數字人處於直立或拉伸 LED 直屏展示模式待機時，自動持續左右手交替（每邊 3.4 秒揮手＋0.3 秒平滑換手，7.4 秒完整循環）並同步轉頭轉身面向左右兩側招呼經過訪客；聆聽、對話及關懷安撫期間即時維持平穩聆聽／關懷姿態，鏡頭偵測到正前方視線時頭軸自動居中回望，結束待機即恢復招手。一般桌面、手機、平板及管理預覽維持原本安靜待機；
+  - 升級 **LED 直屏展覽歡迎模式（`barrier57`／`frontend131` 970 項資產）**：在 LED 直屏及 `?led=1` 拉伸模式待機招呼期間自動加入微笑與眨眼／輕眨表情變化（VRM 與 Live2D 同步支援，關懷／對話結束時完整清零還原）；將鏡頭與投影改為完整全身取景（由頭至鞋尖與揮手手臂完整入鏡）；並隱藏居民對話框與模型註記，改為在數字人上層中下方（`z-index: 5`、`margin-bottom: 15dvh` 半透明毛玻璃卡片）顯示「歡迎試用 · 掃碼體驗鄰伴」與 `https://wcy.hk/neighbour/` SVG QR Code（一般桌面、手機 `390×844`、平板與管理工作台維持不變）。
 - 主機：Render Free、Singapore、單實例（`autoDeploy: no`）；資料：Turso Free。
 - 本次說明文件更新不觸發 Render 重新部署，亦不更改任何線上運行程式或設定。
 
 ## 已核對甚麼？
 
-- 完整 5 項隔離驗收門檻通過：889 項後端 pytest、156 項 Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與 36 題廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 `frontend130` 隔離 `lint`/`typecheck`/`build`（970 項資產）、16 項動作單元測試（含 `isMascotLedMode` 與左右連續招呼週期測試）、24 項 `tests/ep-fleet.test.cjs` 及 53 項 `ep_runtime.console_tests` 單元測試通過。
-- 線上正式 HTTPS 入口與 33 項核心／入口／機械人控制資產（含重新編譯之 `frontend130` 入口資產、`/` `ledStretchToggle`、`/cloud/shell.js` `neighbour-led-stretch`、`/cloud/shell.css` `data-led-stretch`、機甲大師電腦版戰術 HUD `/cloud/robots`／`ep-fleet.js`／`ep-fleet.css`、`directApBox` / `connectDirectAp`、`/assets/onnx-3.8.1/` `'wasm-unsafe-eval'` CSP 與 `max-age=3600` 快取，以及 `/cloud/robot-assets/START-ROBOT-*.cmd` 下載）逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
-- 實測線上廣東話 TTS（Azure 曉曼 F0 `HTTP 200` 25 段 `87,360` bytes PCM + `done: true`）與 ASR（Cloudflare Whisper `HTTP 200`）正常運作。
+- 完整 5 項隔離驗收門檻通過：後端 pytest、Node 單元測試、Toxiproxy 故障模擬、Chromium／WebKit 雙瀏覽器回歸測試與廣東話離線 Promptfoo 評估（`source_unchanged_during_checks: true`），另加 `frontend131` 隔離 `lint`/`typecheck`/`build`（970 項資產，`restore_errors: []`）、28 項角色動作與 LED 全身構圖單元測試及 `tests/resident-led-readability.browser.cjs` 瀏覽器可讀性與 QR 疊層位置（`zIndex: 5`）實測通過。
+- 線上正式 HTTPS 入口與 33 項核心／入口／機械人控制資產（含重新編譯之 `frontend131` 入口資產、`resident-led-qr-card` 與全身取景規則、`/` `ledStretchToggle`、`/cloud/shell.js` `neighbour-led-stretch`、`/cloud/shell.css` `data-led-stretch`、機甲大師電腦版戰術 HUD `/cloud/robots`／`ep-fleet.js`／`ep-fleet.css`、`directApBox` / `connectDirectAp`、`/assets/onnx-3.8.1/` `'wasm-unsafe-eval'` CSP 與 `max-age=3600` 快取，以及 `/cloud/robot-assets/START-ROBOT-*.cmd` 下載）逐位元組核對通過；未授權及偽造 Bearer 存取維持 `401`。
 - Turso 全 13 項雜湊（含 `cloud_presentation` `revision 27`、`microphone_enabled: false` 與 `MB842_count: 1`）審批前後完全一致，歷史用量配額沒有減少。
 
 ## 驗收與限制
