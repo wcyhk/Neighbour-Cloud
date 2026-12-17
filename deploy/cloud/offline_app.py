@@ -912,6 +912,12 @@ def create_offline_platform(
                 'top_ips': [],
                 'by_rule': {},
             },
+            'auto_defense': {
+                'configured': False,
+                'under_attack_active': False,
+                'escalated_at_utc': '',
+                'last_incident_at_utc': '',
+            },
             'events': [],
         }
 

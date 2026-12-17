@@ -18,6 +18,7 @@ from deploy.cloud.operations import Operations
 from deploy.cloud.operations import migrate as migrate_operations
 from deploy.cloud.rate_limit import (
     SECURITY_DAY_NAMESPACE,
+    CloudflareAutoDefense,
     RateLimiter,
     RateLimitRule,
     SecurityAuditLog,
@@ -369,3 +370,74 @@ def test_offline_app_security_endpoints_fallback(tmp_path):
         assert listed.status_code == 200 and listed.json()['offline'] is True
         assert client.get('/api/v1/service-desk/security/evidence.json', headers=headers).status_code == 503
         assert client.get('/api/v1/service-desk/security/evidence.csv', headers=headers).status_code == 503
+
+
+def test_cloudflare_auto_defense_escalation_relaxation_and_fault_tolerance():
+    calls = []
+    fail_mode = [False]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append({
+            'method': request.method,
+            'url': str(request.url),
+            'body': json.loads(request.content.decode('utf-8')),
+            'auth': request.headers.get('authorization'),
+        })
+        if fail_mode[0]:
+            return httpx.Response(500, json={'success': False})
+        return httpx.Response(200, json={'success': True})
+
+    clock = [1000.0]
+    wall_ms = [1_765_980_000_000]
+    defense = CloudflareAutoDefense(
+        zone_id='d85117014e5b537a6a368ac3bc949b8e',
+        api_token='cf-test-token',
+        trigger_threshold=3,
+        unique_ip_threshold=2,
+        window_seconds=60.0,
+        relax_seconds=900.0,
+        now=lambda: clock[0],
+        now_ms=lambda: wall_ms[0],
+        transport=httpx.MockTransport(handler),
+    )
+
+    # First hit from IP A does not escalate yet.
+    assert defense.record_incident('198.51.100.1') == ''
+    assert defense.should_relax() is False
+
+    # Second distinct IP hits unique_ip_threshold=2 -> triggers escalation once.
+    assert defense.record_incident('198.51.100.2') == 'escalate'
+    # Subsequent hits while escalating / active do NOT emit duplicate escalations.
+    assert defense.record_incident('198.51.100.3') == ''
+    assert asyncio.run(defense.set_security_level('under_attack')) is True
+    assert len(calls) == 1 and calls[0]['body'] == {'value': 'under_attack'}
+    assert calls[0]['auth'] == 'Bearer cf-test-token'
+
+    status = defense.status()
+    assert status['configured'] is True and status['under_attack_active'] is True
+    assert 'cf-test-token' not in json.dumps(status)
+
+    # Before 900s idle -> should not relax.
+    clock[0] += 899.0
+    assert defense.should_relax() is False
+
+    # Past 900s idle -> relaxes back to medium.
+    clock[0] += 2.0
+    assert defense.should_relax() is True
+    assert asyncio.run(defense.set_security_level('medium')) is True
+    assert len(calls) == 2 and calls[1]['body'] == {'value': 'medium'}
+    assert defense.status()['under_attack_active'] is False
+
+    # API error during escalation resets active flag safely so future attacks can retry.
+    fail_mode[0] = True
+    assert defense.record_incident('198.51.100.4') == ''
+    assert defense.record_incident('198.51.100.5') == 'escalate'
+    assert asyncio.run(defense.set_security_level('under_attack')) is False
+    assert defense.status()['under_attack_active'] is False
+
+    # Unconfigured controller makes zero network calls.
+    unconfigured = CloudflareAutoDefense(zone_id='', api_token='', transport=httpx.MockTransport(handler))
+    assert unconfigured.enabled is False
+    assert unconfigured.record_incident('198.51.100.6') == ''
+    assert asyncio.run(unconfigured.set_security_level('under_attack')) is False
+    assert len(calls) == 3

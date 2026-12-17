@@ -11,8 +11,9 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
@@ -182,6 +183,124 @@ class RateLimiter:
         with self.lock:
             count = self._record_sliding_hit(self._forbidden_hits, ip or 'unknown', self.forbidden_window)
             return count >= self.forbidden_threshold
+
+
+class CloudflareAutoDefense:
+    """Automatic Cloudflare Under Attack Mode escalation & timed relaxation controller."""
+
+    def __init__(
+        self,
+        zone_id: str = '',
+        api_token: str = '',
+        *,
+        trigger_threshold: int = 20,
+        unique_ip_threshold: int = 3,
+        window_seconds: float = 60.0,
+        relax_seconds: float = 900.0,
+        now=None,
+        now_ms=None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        self.zone_id = str(zone_id or '').strip()
+        self.api_token = str(api_token or '').strip()
+        self.trigger_threshold = trigger_threshold
+        self.unique_ip_threshold = unique_ip_threshold
+        self.window_seconds = window_seconds
+        self.relax_seconds = relax_seconds
+        self.now = now or time.monotonic
+        self.now_ms = now_ms or (lambda: int(time.time() * 1000))
+        self.transport = transport
+        self.lock = threading.RLock()
+        self._hits: deque[tuple[float, str]] = deque()
+        self._under_attack_active = False
+        self._escalating = False
+        self._last_incident_mono = 0.0
+        self._last_incident_ms = 0
+        self._escalated_at_ms = 0
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.zone_id and self.api_token)
+
+    def record_incident(self, ip: str) -> Literal['escalate', '']:
+        """Record a confirmed attack/limit event; return 'escalate' when crossing threshold."""
+        stamp = float(self.now())
+        wall_ms = int(self.now_ms())
+        client_ip = ip or 'unknown'
+        with self.lock:
+            self._last_incident_mono = stamp
+            self._last_incident_ms = wall_ms
+            if not self.enabled:
+                return ''
+            cutoff = stamp - self.window_seconds
+            while self._hits and self._hits[0][0] <= cutoff:
+                self._hits.popleft()
+            self._hits.append((stamp, client_ip))
+            if self._under_attack_active or self._escalating:
+                return ''
+            unique_ips = {item_ip for _ts, item_ip in self._hits}
+            if len(self._hits) >= self.trigger_threshold or len(unique_ips) >= self.unique_ip_threshold:
+                self._escalating = True
+                self._under_attack_active = True
+                self._escalated_at_ms = wall_ms
+                return 'escalate'
+            return ''
+
+    def should_relax(self) -> bool:
+        """Return True when Under Attack Mode has been idle past relax_seconds."""
+        stamp = float(self.now())
+        with self.lock:
+            return (
+                self.enabled
+                and self._under_attack_active
+                and not self._escalating
+                and self._last_incident_mono > 0.0
+                and (stamp - self._last_incident_mono) >= self.relax_seconds
+            )
+
+    async def set_security_level(self, level: Literal['under_attack', 'medium']) -> bool:
+        """Call Cloudflare Zone Settings API to set security_level without leaking token."""
+        if not self.enabled:
+            return False
+        url = f'https://api.cloudflare.com/client/v4/zones/{self.zone_id}/settings/security_level'
+        headers = {
+            'Authorization': f'Bearer {self.api_token}',
+            'Content-Type': 'application/json',
+        }
+        success = False
+        try:
+            async with httpx.AsyncClient(
+                transport=self.transport,
+                trust_env=False,
+                timeout=8.0,
+            ) as client:
+                resp = await client.patch(url, headers=headers, json={'value': level})
+                if resp.status_code == 200:
+                    data = resp.json()
+                    success = bool(isinstance(data, dict) and data.get('success'))
+        except (httpx.HTTPError, ValueError, OSError):
+            success = False
+
+        with self.lock:
+            if level == 'under_attack':
+                self._escalating = False
+                if not success:
+                    self._under_attack_active = False
+                    self._escalated_at_ms = 0
+            elif level == 'medium' and success:
+                self._under_attack_active = False
+                self._escalated_at_ms = 0
+        return success
+
+    def status(self) -> dict[str, Any]:
+        """Return non-secret status summary for the staff workbench."""
+        with self.lock:
+            return {
+                'configured': self.enabled,
+                'under_attack_active': self._under_attack_active,
+                'escalated_at_utc': _format_utc_ms(self._escalated_at_ms) if self._escalated_at_ms else '',
+                'last_incident_at_utc': _format_utc_ms(self._last_incident_ms) if self._last_incident_ms else '',
+            }
 
 
 def _format_utc_ms(stamp_ms: int) -> str:
@@ -569,6 +688,7 @@ def security_router(
     *,
     visitor_analytics=None,
     origin: str = '',
+    auto_defense: CloudflareAutoDefense | None = None,
 ) -> APIRouter:
     """Staff-only read-only endpoints for rate-limit & forensic evidence inspection/export."""
     router = APIRouter()
@@ -580,9 +700,15 @@ def security_router(
     ):
         require_staff()
         try:
-            return await run_in_threadpool(security_log.query, days=days, limit=limit)
+            report = await run_in_threadpool(security_log.query, days=days, limit=limit)
         except ValueError:
             raise HTTPException(422, '請選擇有效的安全紀錄查詢範圍。') from None
+        report['auto_defense'] = (
+            auto_defense.status()
+            if auto_defense is not None
+            else {'configured': False, 'under_attack_active': False, 'escalated_at_utc': '', 'last_incident_at_utc': ''}
+        )
+        return report
 
     @router.get('/api/v1/service-desk/security/evidence.json')
     async def export_evidence_json(

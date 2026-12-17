@@ -5,6 +5,7 @@ OAuth audience and pinned subjects, and pass already opened CloudServices.
 The native app/loopback rules are unchanged. No EP/WebSocket or local model.
 """
 import asyncio
+import os
 import re
 import sqlite3
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
@@ -39,7 +40,12 @@ from deploy.cloud.presentation import PUBLIC_PATH as PRESENTATION_PUBLIC_PATH
 from deploy.cloud.presentation import STAFF_PATH as PRESENTATION_STAFF_PATH
 from deploy.cloud.presentation import Presentation, PresentationEdit
 from deploy.cloud.quota_api import QUOTA_PATH, CloudQuotas, quota_router
-from deploy.cloud.rate_limit import RateLimiter, SecurityAuditLog, security_router
+from deploy.cloud.rate_limit import (
+    CloudflareAutoDefense,
+    RateLimiter,
+    SecurityAuditLog,
+    security_router,
+)
 from deploy.cloud.reviewed_model_api import PATH as REVIEWED_MODELS_PATH
 from deploy.cloud.reviewed_model_api import reviewed_model_router
 from deploy.cloud.reviewed_model_imports import ReviewedModelImporter
@@ -125,7 +131,7 @@ def validate_origin(origin):
 class CloudBoundary:
     def __init__(self, app, services, verifier, origin, *, storage_acceptance=False, web_assets=None,
                  maintenance=None, site_access=None, patrol_ingest=None, extra_origins=None,
-                 rate_limiter=None, security_log=None, trust_cf_headers=None):
+                 rate_limiter=None, security_log=None, trust_cf_headers=None, auto_defense=None):
         host = validate_origin(origin)
         allowed_origins = {host: origin}
         for extra in (extra_origins or ()):
@@ -142,20 +148,46 @@ class CloudBoundary:
         self.rate_limiter = rate_limiter
         self.security_log = security_log
         self.trust_cf_headers = trust_cf_headers
+        self.auto_defense = auto_defense
+        self._defense_tasks: set[asyncio.Task] = set()
+
+    async def _escalate_cloudflare(self, *, ip: str, method: str, path: str, forensics: dict[str, str]) -> None:
+        if self.auto_defense is None:
+            return
+        ok = await self.auto_defense.set_security_level('under_attack')
+        if ok and self.security_log is not None:
+            with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
+                await run_in_threadpool(
+                    self.security_log.record,
+                    ip=ip,
+                    rule='auto_under_attack_on',
+                    method=method,
+                    path=path,
+                    **forensics,
+                )
 
     async def _log_security_incident(self, *, ip: str, rule: str, method: str, path: str,
                                       forensics: dict[str, str]) -> None:
-        if self.security_log is None:
-            return
-        with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
-            await run_in_threadpool(
-                self.security_log.record,
-                ip=ip,
-                rule=rule,
-                method=method,
-                path=path,
-                **forensics,
+        if self.security_log is not None:
+            with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
+                await run_in_threadpool(
+                    self.security_log.record,
+                    ip=ip,
+                    rule=rule,
+                    method=method,
+                    path=path,
+                    **forensics,
+                )
+        if (
+            self.auto_defense is not None
+            and rule not in ('auto_under_attack_on', 'auto_under_attack_off')
+            and self.auto_defense.record_incident(ip) == 'escalate'
+        ):
+            task = asyncio.create_task(
+                self._escalate_cloudflare(ip=ip, method=method, path=path, forensics=forensics)
             )
+            self._defense_tasks.add(task)
+            task.add_done_callback(self._defense_tasks.discard)
 
     def _collect_forensics(self, headers, client_tuple) -> tuple[str, dict[str, str]]:
         def header_value(name: str) -> str:
@@ -347,7 +379,7 @@ class CloudServiceBodyLimit(ServiceBodyLimitMiddleware):
 def create_app(services, verifier, *, origin, model_client=None, voice_client=None, quota_client=None,
                storage_acceptance=False, web_assets=None, maintenance=None, release_probe=None, site_access=None,
                presentation=None, operations=None, vroid_client=None, extra_origins=None, rate_limiter=None,
-               trust_cf_headers=None):
+               trust_cf_headers=None, auto_defense=None):
     if (not isinstance(services, CloudServices) or services.closed
             or not isinstance(verifier, GoogleIdentityVerifier) or type(storage_acceptance) is not bool):
         raise ValueError('explicit_open_cloud_services_and_google_verifier_required')
@@ -459,6 +491,28 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
                     push_task.cancel()
                     await asyncio.gather(push_task, return_exceptions=True)
                 cleanup.push_async_callback(stop_push)
+            if active_defense.enabled:
+                async def defense_relax_loop():
+                    while app.state.started:
+                        await asyncio.sleep(60)
+                        if not app.state.started:
+                            break
+                        if active_defense.should_relax():
+                            ok = await active_defense.set_security_level('medium')
+                            if ok and app.state.security_log is not None:
+                                with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
+                                    await run_in_threadpool(
+                                        app.state.security_log.record,
+                                        ip='cloudflare-auto',
+                                        rule='auto_under_attack_off',
+                                        method='PATCH',
+                                        path='/settings/security_level',
+                                    )
+                relax_task = asyncio.create_task(defense_relax_loop())
+                async def stop_relax():
+                    relax_task.cancel()
+                    await asyncio.gather(relax_task, return_exceptions=True)
+                cleanup.push_async_callback(stop_relax)
             try:
                 yield
             finally:
@@ -475,6 +529,11 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
     app.state.security_log = None
     active_limiter = rate_limiter if rate_limiter is not None else RateLimiter()
     app.state.rate_limiter = active_limiter
+    active_defense = auto_defense if auto_defense is not None else CloudflareAutoDefense(
+        zone_id=os.environ.get('NEIGHBOUR_CF_ZONE_ID', ''),
+        api_token=os.environ.get('NEIGHBOUR_CF_AUTO_DEFENSE_TOKEN', ''),
+    )
+    app.state.auto_defense = active_defense
     if operations is not None:
         from deploy.cloud.case_photo import router as case_photo_router
         from deploy.cloud.patrol_planner import planning_router
@@ -490,6 +549,7 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
                 require_staff,
                 visitor_analytics=app.state.visitor_analytics,
                 origin=origin,
+                auto_defense=active_defense,
             )
         )
         patrol_ingest = PatrolIngest(services, operations)
@@ -711,4 +771,4 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
                          web_assets=web_assets, maintenance=maintenance, site_access=site_access,
                          patrol_ingest=patrol_ingest, extra_origins=extra_origins,
                          rate_limiter=active_limiter, security_log=app.state.security_log,
-                         trust_cf_headers=trust_cf_headers)
+                         trust_cf_headers=trust_cf_headers, auto_defense=active_defense)
