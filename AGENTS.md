@@ -31,7 +31,7 @@
    - **2026-12-17 起經用戶明確授權改為 `autoDeploy: yes`**：每次推送至 `main`（含文件提交）均會觸發 Render 自動重部署；單寫入者交接保護仍須遵守，避免並發寫入。
    - 舊服務 `neighbour-yuenhk.onrender.com`（`srv-dbi41m2fngtc73c82fq0`）必須保持永久暫停（`autoDeploy: no`），嚴禁同時啟動兩個正式寫入者。
 2. **Barrier 停寫交接協議（`deploy/cloud/rollout.py`）**：
-   - 目前鎖定：`SERVICE = 'srv-dbii3qijnfac73cgabd0'`、`RELEASE = 'cf-auto-defense-20261217-barrier68'`。
+   - 目前鎖定：`SERVICE = 'srv-dbii3qijnfac73cgabd0'`、`RELEASE = 'security-email-alert-20261218-barrier69'`。
    - 每次正式程式發版若遞增 `RELEASE`（更新 `barrier<N>`），必須核實舊寫入者實例已真正停止、透過 Turso `cloud_release_probes` 寫入經 HMAC 簽署的 `rollout-approved` 收據；**嚴禁以滾動部署取代遞增 barrier 時的停寫核實**。
 3. **免費方案與零自動付費**：
    - Render、Turso、Cloudflare（Gemma / Whisper）、Azure（曉曼 F0）、Tavily 一律使用免費方案，禁止啟用自動充值或付費升級。
