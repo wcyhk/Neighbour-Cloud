@@ -63,12 +63,18 @@ jobs:
           Write-Host "[smoke] Installed files & desktop shortcut verified: $DesktopLink"
 
           $PythonExe = Join-Path $InstallDir "runtime\python.exe"
+          $StdoutLog = "$TempData-stdout.log"
+          $StderrLog = "$TempData-stderr.log"
           $ServerProc = Start-Process -FilePath $PythonExe `
             -ArgumentList "-m", "deploy.cloud.offline_app", "--host", "127.0.0.1", "--port", "18080", "--offline-only", "--storage-root", $TempData `
-            -WorkingDirectory $InstallDir -PassThru -WindowStyle Hidden
+            -WorkingDirectory $InstallDir `
+            -RedirectStandardOutput $StdoutLog `
+            -RedirectStandardError $StderrLog `
+            -PassThru -WindowStyle Hidden
           try {
             $Ready = $false
             for ($i = 0; $i -lt 40; $i++) {
+              if ($ServerProc.HasExited) { break }
               try {
                 $h = Invoke-RestMethod -Uri "http://127.0.0.1:18080/health" -TimeoutSec 2
                 if ($h.public_ready -eq $true) { $Ready = $true; break }
@@ -76,7 +82,13 @@ jobs:
                 Start-Sleep -Milliseconds 300
               }
             }
-            if (-not $Ready) { throw "Installed server did not become ready on port 18080." }
+            if (-not $Ready) {
+              Write-Host "=== SERVER STDOUT ==="
+              if (Test-Path $StdoutLog) { Get-Content $StdoutLog | Out-Host }
+              Write-Host "=== SERVER STDERR ==="
+              if (Test-Path $StderrLog) { Get-Content $StderrLog | Out-Host }
+              throw "Installed server did not become ready on port 18080 (exited=$($ServerProc.HasExited))."
+            }
 
             $cfg = Invoke-RestMethod -Uri "http://127.0.0.1:18080/login-config" -TimeoutSec 5
             if ($cfg.offline_local -ne $true -or $cfg.public_resident -ne $true) {

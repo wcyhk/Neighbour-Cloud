@@ -62,7 +62,7 @@ Write-Host "[build-installer] Installing pinned offline/hybrid platform packages
 if ($LASTEXITCODE -ne 0) { throw "Failed to install Python packages into embedded runtime." }
 
 Write-Host "[build-installer] Copying platform application files..."
-$CopyDirs = @("deploy", "edge_hub", "ep_runtime", "local_audio_gateway", "contracts", "cloud_frontend")
+$CopyDirs = @("deploy", "edge_hub", "ep_runtime", "local_audio_gateway", "contracts", "cloud_frontend", "airi_overlay")
 foreach ($Dir in $CopyDirs) {
     $Src = Join-Path $RepoRoot $Dir
     if (Test-Path $Src) {
@@ -71,8 +71,11 @@ foreach ($Dir in $CopyDirs) {
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "tools") | Out-Null
 Copy-Item -Path (Join-Path $RepoRoot "tools\prepare_ep_offline.py") -Destination (Join-Path $StageDir "tools\prepare_ep_offline.py") -Force
-if (Test-Path (Join-Path $RepoRoot "ACKNOWLEDGEMENTS.md")) {
-    Copy-Item -Path (Join-Path $RepoRoot "ACKNOWLEDGEMENTS.md") -Destination (Join-Path $StageDir "ACKNOWLEDGEMENTS.md") -Force
+foreach ($RootFile in @("ACKNOWLEDGEMENTS.md", "START-ROBOT-CONSOLE.cmd", "START-ROBOT-REMOTE.cmd", "START-ROBOT-OFFLINE.cmd")) {
+    $SrcFile = Join-Path $RepoRoot $RootFile
+    if (Test-Path $SrcFile) {
+        Copy-Item -Path $SrcFile -Destination (Join-Path $StageDir $RootFile) -Force
+    }
 }
 
 Write-Host "[build-installer] Preparing offline EP SDK assets (best-effort)..."
@@ -95,8 +98,8 @@ $CreditFile = Join-Path $StageDir "AVATAR-ICON-CREDIT.txt"
     --fallback-image (Join-Path $RepoRoot "cloud_frontend\assets\preview-BifEn9T1.png")
 if ($LASTEXITCODE -ne 0) { throw "Failed to generate neighbour-avatar.ico." }
 
-Write-Host "[build-installer] Verifying embedded Python imports..."
-& $RuntimePython -c "import os; os.chdir(r'$StageDir'); import deploy.cloud.offline_app, PIL; print('embedded_runtime_ok')"
+Write-Host "[build-installer] Verifying embedded Python imports and create_offline_platform..."
+& $RuntimePython -c "import os, shutil, tempfile; from pathlib import Path; os.chdir(r'$StageDir'); from deploy.cloud.offline_app import create_offline_platform; tmp = tempfile.mkdtemp(); app = create_offline_platform(Path(r'$StageDir'), storage_root=Path(tmp), cloud_origin=''); shutil.rmtree(tmp, ignore_errors=True); print('embedded_runtime_ok')"
 if ($LASTEXITCODE -ne 0) { throw "Embedded Python failed import verification." }
 
 # Remove caches and bytecode to shrink installer size cleanly.

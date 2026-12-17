@@ -308,3 +308,7 @@ def test_windows_installer_files_and_manual_workflow():
     assert 'workflow_dispatch:' in wf
     assert 'push:' not in wf and 'pull_request:' not in wf
     assert 'runs-on: windows-latest' in wf
+
+    ps1 = (ROOT / 'tools/installer/build-windows-exe.ps1').read_text(encoding='utf-8')
+    assert '"airi_overlay"' in ps1
+    assert 'create_offline_platform' in ps1
