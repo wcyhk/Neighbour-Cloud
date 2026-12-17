@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require(path.resolve('.experiments/optimization-lab-20261029/node/node_modules/playwright'));
 const origin='https://warm.neighbour.test';const names=['photo-privacy','latest-photo','api-quota','work-sections','workspace-navigation','runtime','service-workbench','estate-management'];
-(async()=>{const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',args:['--mute-audio']});const results=[];
+(async()=>{const browser=await chromium.launch({headless:true,executablePath:process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined,args:['--mute-audio']});const results=[];
 try{for(const mode of ['sequential','preloaded']){const context=await browser.newContext({serviceWorkers:'block',permissions:[]});const calls=[],errors=[];
 await context.route('**/*',async route=>{const u=new URL(route.request().url());assert.equal(u.origin,origin);
 if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<script type="module" src="/harness.js"></script>'});

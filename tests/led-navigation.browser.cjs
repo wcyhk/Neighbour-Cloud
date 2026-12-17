@@ -4,7 +4,7 @@ const origin='https://led.neighbour.test',results=[]
 const html=fs.readFileSync('deploy/cloud/web/index.html','utf8').replace(/<script[^>]*src="\/cloud\/shell.js"[^>]*><\/script>/,'<script src="/qa-led.js"></script>')
 const shell=fs.readFileSync('deploy/cloud/web/shell.js','utf8'),start=shell.indexOf('function installLedNavigation()'),end=shell.indexOf('\nlet frame,',start),navigation=shell.slice(start,end)
 async function run(engine,type){
- const browser=await type.launch(engine==='chromium'?{headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',args:['--mute-audio']}:{headless:true})
+ const browser=await type.launch(engine==='chromium'?{headless:true,executablePath:process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined,args:['--mute-audio']}:{headless:true})
  const context=await browser.newContext({serviceWorkers:'block',permissions:[]});const errors=[],outside=[]
  await context.route('**/*',route=>{
   const u=new URL(route.request().url());if(u.origin!==origin){outside.push(u.origin+u.pathname);return route.abort()}

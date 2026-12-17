@@ -5,7 +5,7 @@ const origin='https://startup.neighbour.test'
 const token='header.'+Buffer.from(JSON.stringify({role:'resident',exp:Math.floor(Date.now()/1000)+3600})).toString('base64url')+'.signature'
 async function main(){
  fs.mkdirSync(path.resolve('.runtime/portal-launch-20261102/launch'),{recursive:true})
- const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',args:['--mute-audio']})
+ const browser=await chromium.launch({headless:true,executablePath:process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined,args:['--mute-audio']})
  const context=await browser.newContext({serviceWorkers:'block',permissions:[]})
  await context.route('**/*',async route=>{
   const u=new URL(route.request().url());assert.equal(u.origin,origin)

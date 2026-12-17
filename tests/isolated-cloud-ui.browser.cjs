@@ -9,7 +9,7 @@ const area=path.resolve('.runtime/cloud-host-20261029/private-deployment-2026103
 const fixture=JSON.parse(fs.readFileSync(path.join(area,'fixtures.json'),'utf8'))
 
 async function main(){
- const browser=await chromium.launch({headless:true,chromiumSandbox:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',args:['--mute-audio']})
+ const browser=await chromium.launch({headless:true,chromiumSandbox:true,executablePath:process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined,args:['--mute-audio']})
  const context=await browser.newContext({serviceWorkers:'block',permissions:[]})
  const unexpected=[],modelDownloads=[],turns=[],voices=[],writes=[],errors=[],consoleErrors=[]
  let stage=true,caseRevision=1,caseStatus='new'

@@ -5,7 +5,7 @@ const origin='https://resident-hand-fixture.test'
 ;(async()=>{
  const results=[]
  for(const [name,type] of Object.entries({chromium,webkit})){
-  const browser=await type.launch({headless:true,...(name==='chromium'?{executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe'}:{})})
+  const browser=await type.launch({headless:true,...(name==='chromium'&&process.platform==='win32'?{executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe'}:{})})
   try{
    const page=await browser.newPage({viewport:{width:960,height:720}}),outside=[],errors=[]
    page.on('pageerror',error=>errors.push(error.message))

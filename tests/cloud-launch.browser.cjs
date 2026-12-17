@@ -4,7 +4,7 @@ const {chromium}=require(path.resolve('.experiments/optimization-lab-20261029/no
 const origin='https://launch.neighbour.test',area=path.resolve('.runtime/wide-readiness-gallery-20261102/launch')
 async function main(){
  fs.mkdirSync(area,{recursive:true})
- const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',args:['--mute-audio']})
+ const browser=await chromium.launch({headless:true,executablePath:process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined,args:['--mute-audio']})
  const context=await browser.newContext({serviceWorkers:'block',permissions:[],viewport:{width:1280,height:900}})
  const errors=[],unexpected=[]
  await context.route('**/*',r=>{

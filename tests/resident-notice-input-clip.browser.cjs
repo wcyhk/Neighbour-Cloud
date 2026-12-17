@@ -60,7 +60,7 @@ html, body, #app { height: 100%; margin: 0; min-width: 0; }
 async function main() {
   const browser = await chromium.launch({
     headless: true,
-    executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    executablePath: process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined,
     args: ['--mute-audio'],
   })
   const results = []

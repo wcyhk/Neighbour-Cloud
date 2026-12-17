@@ -4,7 +4,7 @@ const {chromium}=require(path.resolve('.experiments/optimization-lab-20261029/no
 const origin='https://navigation.neighbour.test'
 const token=role=>'header.'+Buffer.from(JSON.stringify({role,exp:Math.floor(Date.now()/1000)+3600})).toString('base64url')+'.signature'
 async function main(){
- const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',args:['--mute-audio']})
+ const browser=await chromium.launch({headless:true,executablePath:process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined,args:['--mute-audio']})
  const context=await browser.newContext({serviceWorkers:'block',permissions:[]})
  let waiting=false
  await context.route('**/*',async route=>{

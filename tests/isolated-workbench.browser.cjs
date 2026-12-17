@@ -5,7 +5,7 @@ const path = require('node:path')
 const { chromium } = require(path.resolve('.experiments/optimization-lab-20261029/node/node_modules/playwright'))
 
 async function main() {
-  const browser = await chromium.launch({headless:true, executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe', args:['--mute-audio']})
+  const browser = await chromium.launch({headless:true, executablePath:process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined, args:['--mute-audio']})
   const context = await browser.newContext({serviceWorkers:'block', permissions:[]})
   let broken=false, version=1, count=1
   const writes=[], unexpected=[]

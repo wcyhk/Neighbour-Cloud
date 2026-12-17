@@ -11,7 +11,7 @@ const tokens=Object.fromEntries(['resident','staff'].map(role=>[role,'header.'+B
 const token=role=>tokens[role]
 
 async function main(){
- const browser=await chromium.launch({headless:true,chromiumSandbox:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',args:['--mute-audio']})
+ const browser=await chromium.launch({headless:true,chromiumSandbox:true,executablePath:process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined,args:['--mute-audio']})
  const context=await browser.newContext({serviceWorkers:'block',permissions:[]})
  const unexpected=[],errors=[],attempts=[],turns=[],voices=[],writes=[]
  let first=true,modelFirst=true,revision=1,accessRequests=0
