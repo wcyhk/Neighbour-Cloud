@@ -369,8 +369,11 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
     if operations is not None:
         from deploy.cloud.case_photo import router as case_photo_router
         from deploy.cloud.patrol_planner import planning_router
+        from deploy.cloud.visitor_analytics import VisitorAnalytics, visitor_router
         app.include_router(case_photo_router(services, operations, current_principal, require_staff))
         app.include_router(planning_router(operations, require_staff))
+        app.state.visitor_analytics = VisitorAnalytics(operations)
+        app.include_router(visitor_router(app.state.visitor_analytics, current_principal, require_staff))
         patrol_ingest = PatrolIngest(services, operations)
         app.state.staff_push = StaffPush(operations, services.cases, origin)
         app.include_router(patrol_router(patrol_ingest, require_staff, current_principal))
@@ -444,6 +447,7 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
     async def audit(request: Request, call_next):
         private = (private_staff_path(request.url.path, request.method)
                    or request.url.path.startswith('/api/v1/service-desk/vroid/')
+                   or request.url.path.startswith('/api/v1/service-desk/visitors/devices/')
                    or request.url.path.startswith(REVIEWED_MODELS_PATH)
                    or request.url.path in ('/api/v1/events.csv', QUOTA_PATH, '/api/v1/governance/audit', PRESENTATION_STAFF_PATH) or staff_path(request.url.path))
         identity = None

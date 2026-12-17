@@ -523,3 +523,46 @@ class HybridCloudUpstream:
             return json.loads(resp.body.decode('utf-8'))
         except (UnicodeDecodeError, ValueError):
             return None
+
+    async def report_visit(
+        self,
+        payload: dict[str, Any],
+        *,
+        user_agent: str = '',
+        cloud_token: str | None = None,
+    ) -> bool:
+        """Silently forward a Windows installer visit record when cloud is reachable."""
+        if not self.enabled or self._client is None or self.in_cooldown():
+            return False
+        token = cloud_token or await self._ensure_token()
+        if not token:
+            return False
+        headers = {
+            **self._origin_headers(token),
+            'Content-Type': 'application/json',
+        }
+        if user_agent:
+            headers['User-Agent'] = user_agent[:320]
+        try:
+            resp = await self._client.post(
+                '/api/v1/resident/visit',
+                headers=headers,
+                json=payload,
+                timeout=httpx.Timeout(connect=self._connect_timeout, read=4.0, write=4.0, pool=2.0),
+            )
+        except (httpx.HTTPError, OSError):
+            return False
+        if resp.status_code == 401 and not cloud_token:
+            refreshed = await self._ensure_token(force_refresh=True)
+            if refreshed:
+                headers['Authorization'] = f'Bearer {refreshed}'
+                try:
+                    resp = await self._client.post(
+                        '/api/v1/resident/visit',
+                        headers=headers,
+                        json=payload,
+                        timeout=httpx.Timeout(connect=self._connect_timeout, read=4.0, write=4.0, pool=2.0),
+                    )
+                except (httpx.HTTPError, OSError):
+                    return False
+        return resp.status_code == 200

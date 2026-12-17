@@ -7,6 +7,64 @@ import { StartupRepair } from '/cloud/startup-repair.js'
 import { prepareCommunityIntroduction } from '/cloud/community-about.js'
 
 const node = id => document.getElementById(id)
+const VISITOR_DEVICE_KEY = 'neighbour_visitor_device_id'
+let fallbackVisitorDeviceId = ''
+const recordedVisitKeys = new Set()
+function visitorDeviceId() {
+  try {
+    const existing = localStorage.getItem(VISITOR_DEVICE_KEY)
+    if (typeof existing === 'string' && /^DEV-[A-F0-9]{4,12}$/.test(existing))
+      return existing
+  }
+  catch { /* Fallback to session-local device ID below. */ }
+  if (!fallbackVisitorDeviceId) {
+    const bytes = new Uint8Array(4)
+    if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes)
+    else for (let i = 0; i < 4; i++) bytes[i] = Math.floor(Math.random() * 256)
+    fallbackVisitorDeviceId = 'DEV-' + [...bytes].map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase()
+  }
+  try { localStorage.setItem(VISITOR_DEVICE_KEY, fallbackVisitorDeviceId) } catch {}
+  return fallbackVisitorDeviceId
+}
+async function reportVisit(area) {
+  try {
+    const auth = await Promise.resolve(provider?.())
+    if (!auth?.token) return
+    const visitKey = `${auth.token}:${area}`
+    if (recordedVisitKeys.has(visitKey)) return
+    recordedVisitKeys.add(visitKey)
+    let modelHint = '', platformHint = '', platformVersion = ''
+    try {
+      if (typeof navigator.userAgentData?.getHighEntropyValues === 'function') {
+        const hints = await navigator.userAgentData.getHighEntropyValues(['model', 'platform', 'platformVersion'])
+        if (typeof hints?.model === 'string') modelHint = hints.model.slice(0, 64)
+        if (typeof hints?.platform === 'string') platformHint = hints.platform.slice(0, 32)
+        if (typeof hints?.platformVersion === 'string') platformVersion = hints.platformVersion.slice(0, 32)
+      }
+    }
+    catch {}
+    await fetch('/api/v1/resident/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth.token}` },
+      body: JSON.stringify({
+        device_id: visitorDeviceId(),
+        area,
+        client_channel: allowLocalHttp ? 'windows_installer' : 'web',
+        screen_width: Number.isFinite(globalThis.screen?.width) ? Math.round(globalThis.screen.width) : null,
+        screen_height: Number.isFinite(globalThis.screen?.height) ? Math.round(globalThis.screen.height) : null,
+        dpr: Number.isFinite(globalThis.devicePixelRatio) ? globalThis.devicePixelRatio : null,
+        model_hint: modelHint,
+        platform_hint: platformHint,
+        platform_version: platformVersion,
+      }),
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    })
+  }
+  catch {}
+}
 const allowLocalHttp = document.querySelector('meta[name="neighbour-offline-local"]')?.content === '1'
   && location.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(location.hostname)
 preparePrivacy(document)
@@ -260,6 +318,8 @@ function show(area) {
   node('service').replaceChildren(frame)
   startupTimer = setTimeout(() => { void repairStartupFrame() }, 25000)
   for (const name of ['resident', 'staff']) node(name).setAttribute('aria-current', String(name === area))
+  const visitArea = area === 'staff' ? 'staff' : (document.body.dataset.ledStretch === '1' || window.innerHeight > window.innerWidth * 1.8 ? 'led' : 'resident')
+  void reportVisit(visitArea)
 }
 const session = createCloudSession({ origin: location.origin, allowLocalHttp, onClear: closeService,
   onReady(tokenProvider) { provider = tokenProvider },

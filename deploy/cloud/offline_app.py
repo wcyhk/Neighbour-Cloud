@@ -15,6 +15,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import threading
 import time
@@ -64,6 +65,7 @@ from deploy.cloud.state_store import StateStore
 from deploy.cloud.sync_store import SyncStore
 from deploy.cloud.transcription_api import PATH as TRANSCRIPTION_PATH
 from deploy.cloud.transcription_api import CloudTranscriptionBodyLimit
+from deploy.cloud.visitor_analytics import DeviceLabelInput, VisitInput, sanitize_text
 from deploy.cloud.voice_api import STREAM_PATHS, CloudSpeech, CloudVoiceBodyLimit
 from deploy.cloud.web_assets import CloudWebAssets
 from edge_hub.assistant_memory import MemoryCapabilities, MemoryStore
@@ -829,6 +831,52 @@ def create_offline_platform(
     app.add_middleware(CloudVoiceBodyLimit)
     app.add_middleware(CloudTranscriptionBodyLimit)
 
+    @app.post('/api/v1/resident/visit')
+    async def offline_record_visit(request: Request, payload: VisitInput):
+        principal = current_principal()
+        if principal is None:
+            raise HTTPException(401, '需要先建立平台工作階段。')
+        data = payload.model_dump()
+        data['client_channel'] = 'windows_installer'
+        if not data.get('host_name'):
+            data['host_name'] = sanitize_text(socket.gethostname(), 64)
+        token_key = _token_key.get()
+        cloud_tok = cloud_staff_tokens.get(token_key) if (token_key and principal.role == 'staff') else None
+        recorded = False
+        if hybrid.enabled:
+            recorded = await hybrid.report_visit(
+                data,
+                user_agent=request.headers.get('user-agent', ''),
+                cloud_token=cloud_tok,
+            )
+        return {'recorded': recorded, 'offline': not hybrid.enabled, 'device_id': data.get('device_id') or ''}
+
+    @app.get('/api/v1/service-desk/visitors')
+    def offline_list_visitors():
+        require_staff()
+        return {
+            'retention_days': 90,
+            'offline': True,
+            'notice': '目前為本機離線模式，連線至雲端後可查看訪客統計。',
+            'available_dates': [],
+            'summary': {
+                'total_visits': 0,
+                'unique_devices': 0,
+                'unique_ips': 0,
+                'resident_visits': 0,
+                'staff_visits': 0,
+                'windows_installer_visits': 0,
+            },
+            'hourly': [{'hour': h, 'count': 0} for h in range(24)],
+            'daily': [],
+            'events': [],
+        }
+
+    @app.put('/api/v1/service-desk/visitors/devices/{device_id}')
+    def offline_label_device(device_id: str, payload: DeviceLabelInput):
+        require_staff()
+        raise HTTPException(503, '目前為本機離線模式，未能更新雲端裝置名稱。')
+
     @app.post(TRANSCRIPTION_PATH)
     async def offline_transcription(request: Request):
         if current_principal() is None:
@@ -1078,7 +1126,7 @@ def create_offline_platform(
         req_path = request.url.path
         private = (
             private_staff_path(req_path, request.method)
-            or req_path.startswith(('/api/v1/service-desk/vroid/', REVIEWED_MODELS_PATH))
+            or req_path.startswith(('/api/v1/service-desk/vroid/', '/api/v1/service-desk/visitors/devices/', REVIEWED_MODELS_PATH))
             or req_path in ('/api/v1/events.csv', QUOTA_PATH, PRESENTATION_STAFF_PATH)
             or staff_path(req_path)
         )

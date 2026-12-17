@@ -1,0 +1,32 @@
+<section class="service-card visitor-analytics" id="visitorAnalyticsCard" aria-labelledby="visitorHeading">
+  <h2 id="visitorHeading">訪客流量統計</h2>
+  <p class="service-muted">記錄每日進入時間、角色、裝置型號與來源 IP，自動保存九十日（iPhone 受系統私隱限制僅供螢幕規格推算參考，可為各裝置編號自訂名稱）。</p>
+  <div class="visitor-controls">
+    <label for="visitorRange">查看範圍</label>
+    <select id="visitorRange">
+      <option value="days:1">今日</option>
+      <option value="days:7">最近 7 日</option>
+      <option value="days:30">最近 30 日</option>
+      <option value="days:90">最近 90 日</option>
+    </select>
+    <button id="visitorRefresh" type="button">重新整理</button>
+    <p id="visitorStatus" class="service-muted" role="status"></p>
+  </div>
+  <div id="visitorSummary" class="visitor-summary" aria-label="訪客統計摘要"></div>
+  <div id="visitorHourly" class="visitor-hourly" aria-label="每日時段分佈（香港時間）"></div>
+  <div class="service-quota-scroll">
+    <table class="service-quota-table">
+      <caption>訪問明細（最新在最前）</caption>
+      <thead>
+        <tr>
+          <th scope="col">時間（香港）</th>
+          <th scope="col">身份／來源</th>
+          <th scope="col">裝置名稱</th>
+          <th scope="col">裝置型號／系統</th>
+          <th scope="col">來源 IP</th>
+        </tr>
+      </thead>
+      <tbody id="visitorRows"></tbody>
+    </table>
+  </div>
+</section>

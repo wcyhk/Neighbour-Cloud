@@ -152,6 +152,7 @@ async function shell(browser,engine){
   if(u.pathname==='/login-config'){await route.fulfill({json:{public_resident:true}});return true}
   if(u.pathname==='/api/v1/resident/access'){accesses++;await route.fulfill({json:{token}});return true}
   if(u.pathname==='/api/v1/resident/session'){await route.fulfill({json:{authenticated:true,role:'resident',storage_acceptance:false}});return true}
+  if(u.pathname==='/api/v1/resident/visit'){await route.fulfill({json:{recorded:true,device_id:'DEV-TEST0001'}});return true}
   if(u.pathname==='/cloud/resident'){frames++;await route.fulfill({headers,contentType:'text/html',body:'<p>合成居民畫面</p><script src="/fixture-resident.js"></script>'});return true}
   if(u.pathname==='/fixture-resident.js'){await route.fulfill({contentType:'text/javascript',body:'window.__NEIGHBOUR_RESIDENT_IDLE__=()=>true;parent.postMessage({type:"neighbour-service-stage",state:"mounted"},location.origin)'});return true}
   return false
