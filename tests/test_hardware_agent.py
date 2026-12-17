@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from edge_hub.ep_console import EpBroker
-from edge_hub.hardware_agent import create_agent
+from edge_hub.hardware_agent import create_agent, create_offline_agent
 from edge_hub.local_operator import LOCAL_OPERATOR_TOKEN
 from edge_hub.remote_gateway import HOP_HEADER, create_gateway
 
@@ -145,3 +145,86 @@ def test_hardware_agent_direct_ap_connects_explicitly_without_persisting_known_e
         assert client.get('/api/v1/robot/ep/fleet', headers={'X-Operator-Key': LOCAL_OPERATOR_TOKEN}).json()['devices'][0]['conn_type'] == 'ap'
         (runtime / 'ep-safety-hold.json').write_text('{}')
         assert client.post('/api/v1/robot/ep/direct-ap', headers={'X-Operator-Key': LOCAL_OPERATOR_TOKEN}).status_code == 423
+
+
+def test_offline_agent_starts_without_cloud_primary_and_keeps_safety_guards(tmp_path):
+    from edge_hub.robot_control import ControlError
+
+    with pytest.raises(RuntimeError, match='hardware_agent_requires_cloud_primary'):
+        create_agent(tmp_path)
+
+    app = create_offline_agent(tmp_path)
+    with TestClient(app, base_url='http://127.0.0.1:8000', client=('127.0.0.1', 50000)) as client:
+        health = client.get('/health')
+        assert health.status_code == 200
+        assert health.json() == {
+            'status': 'ok',
+            'mode': 'offline-hardware-only',
+            'resident_writer': False,
+            'automatic_connection': False,
+        }
+        page = client.get('/robots')
+        assert page.status_code == 200
+        assert 'id="connectDirectAp"' in page.text
+        assert 'data-hardware-only="true"' in page.text
+        assert 'ep-background.js' not in page.text
+        assert LOCAL_OPERATOR_TOKEN in page.text
+
+        assert client.get('/api/v1/robot/ep/fleet').status_code == 403
+        assert client.post('/api/v1/robot/ep/direct-ap').status_code == 403
+        assert client.get('/robots', headers={'Host': 'evil.invalid'}).status_code == 403
+        assert client.get('/api/v1/service-desk/requests').status_code == 404
+        assert app.state.broker.monitor_thread is None
+
+        with pytest.raises(ControlError) as exc_info:
+            app.state.broker._start()
+        assert exc_info.value.status == 503
+        assert exc_info.value.reason == '本機 EP 工具尚未準備完成。'
+    assert not (tmp_path / '.runtime').exists()
+
+
+def test_prepare_ep_offline_zip_fallback_without_git(tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    from tools import prepare_ep_offline
+
+    monkeypatch.setattr(prepare_ep_offline.shutil, 'which', lambda _name: None)
+
+    valid = io.BytesIO()
+    prefix = f'RoboMaster-SDK-{prepare_ep_offline.SDK_COMMIT}'
+    with zipfile.ZipFile(valid, 'w') as archive:
+        archive.writestr(f'{prefix}/LICENSE', 'Apache-2.0')
+        archive.writestr(f'{prefix}/src/robomaster/robot.py', 'class Robot: pass\n')
+        archive.writestr(f'{prefix}/examples/ignored.py', 'print(1)\n')
+
+    class FakeResponse(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    monkeypatch.setattr(
+        prepare_ep_offline.urllib.request,
+        'urlopen',
+        lambda url, timeout=120: FakeResponse(valid.getvalue()),
+    )
+    source = tmp_path / 'sdk-source'
+    prepare_ep_offline.ensure_sdk_source(source)
+    assert (source / 'src/robomaster/robot.py').is_file()
+    assert (source / 'LICENSE').is_file()
+    assert not (source / 'examples/ignored.py').exists()
+    assert (source / '.source-commit').read_text(encoding='utf-8') == prepare_ep_offline.SDK_COMMIT
+
+    unsafe = io.BytesIO()
+    with zipfile.ZipFile(unsafe, 'w') as archive:
+        archive.writestr(f'{prefix}/src/../evil.txt', 'bad')
+
+    monkeypatch.setattr(
+        prepare_ep_offline.urllib.request,
+        'urlopen',
+        lambda url, timeout=120: FakeResponse(unsafe.getvalue()),
+    )
+    with pytest.raises(ValueError, match='unsafe_sdk_archive_entry'):
+        prepare_ep_offline.ensure_sdk_source(tmp_path / 'bad-source')

@@ -2,6 +2,7 @@
 import base64
 import binascii
 import json
+import os
 import queue
 import re
 import subprocess
@@ -87,7 +88,11 @@ class EpBroker:
             raise ControlError('單機驗收需要普通控制保持停用。', 423)
         if self.safety_hold() and not (self.acceptance_only or self.pairing_only):
             raise ControlError('EP 已暫停使用：請在現場關機，等待飄移問題排查。', 423)
-        python = self.root / '.runtime/ep-sdk/venv/Scripts/python.exe'
+        python = self.root / (
+            '.runtime/ep-sdk/venv/Scripts/python.exe'
+            if os.name == 'nt'
+            else '.runtime/ep-sdk/venv/bin/python'
+        )
         source = self.root / '.runtime/ep-sdk/source/src/robomaster/robot.py'
         if not python.is_file() or not source.is_file():
             raise ControlError('本機 EP 工具尚未準備完成。', 503)
@@ -112,9 +117,10 @@ class EpBroker:
             arguments += ['--device-id', self.device_id]
         if self.sdk_port is not None:
             arguments += ['--sdk-port', str(self.sdk_port)]
+        hidden = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
         self.process = subprocess.Popen(arguments,
             cwd=self.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, encoding='utf-8', bufsize=1, creationflags=subprocess.CREATE_NO_WINDOW)
+            text=True, encoding='utf-8', bufsize=1, **hidden)
         process = self.process
 
         def receive():

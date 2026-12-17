@@ -19,27 +19,8 @@ from edge_hub.local_operator import LOCAL_OPERATOR_TOKEN, local_console_request,
 STATIC = Path(__file__).with_name('static')
 
 
-def create_agent(root=None, *, broker=None, delivery=None):
-    root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
-    profile = cloud_primary(root)
-    if profile is None or profile['phase'] != 'cloud':
-        raise RuntimeError('hardware_agent_requires_cloud_primary')
-    broker = broker if broker is not None else EpFleetBroker(root)
-    credential = root / '.runtime/patrol-delivery.dpapi'
-    if delivery is None and credential.is_file():
-        from edge_hub.patrol_delivery import PatrolDelivery
-        delivery = PatrolDelivery.load(root / '.runtime/patrol-outbox', profile['origin'], credential)
-    patrol = None
-    if delivery is not None:
-        from edge_hub.ep_patrol import EpPatrol
-        patrol = EpPatrol(broker.patrol_frame, delivery, root / '.runtime/patrol-outbox',
-                          context_source=broker.patrol_context, arm_context=broker.arm_patrol_context)
-        broker.patrol = patrol
-        original_snapshot = broker.fleet_snapshot
-        def delivery_snapshot():
-            return {**original_snapshot(), 'delivery': delivery.status()}
-        broker.fleet_snapshot = delivery_snapshot
-
+def _build_agent(root, *, broker, delivery, patrol, mode, cloud_origin):
+    """Assemble the hardware-only FastAPI app with zero resident data writers."""
     @asynccontextmanager
     async def lifespan(app):
         yield
@@ -67,7 +48,7 @@ def create_agent(root=None, *, broker=None, delivery=None):
 
     @app.get('/health')
     def health():
-        return {'status': 'ok', 'mode': 'hardware-only', 'resident_writer': False, 'automatic_connection': False}
+        return {'status': 'ok', 'mode': mode, 'resident_writer': False, 'automatic_connection': False}
 
     @app.get('/')
     @app.get('/robots')
@@ -78,10 +59,11 @@ def create_agent(root=None, *, broker=None, delivery=None):
         page = page.replace('data-ep-ui="fleet"', 'data-ep-ui="fleet" data-hardware-only="true"')
         # No global auto-connection script, resident API or duplicate data writer.
         page = page.replace('<script src="/assets/service/ep-background.js" defer></script>', '')
-        page = page.replace('href="/admin#caseHeading"', 'href="' + profile['origin'] + '/"')
-        page = page.replace('href="/admin"', 'href="' + profile['origin'] + '/"')
-        page = page.replace('href="/"', 'href="' + profile['origin'] + '/"')
-        page = page.replace('>居民求助 ', '>雲端管理 ')
+        back_href = (cloud_origin + '/') if cloud_origin else '/robots'
+        page = page.replace('href="/admin#caseHeading"', 'href="' + back_href + '"')
+        page = page.replace('href="/admin"', 'href="' + back_href + '"')
+        page = page.replace('href="/"', 'href="' + back_href + '"')
+        page = page.replace('>居民求助 ', '>雲端管理 ' if cloud_origin else '>線下控制台 ')
         return HTMLResponse(page)
 
     @app.get('/assets/service-shell.css')
@@ -112,3 +94,47 @@ def create_agent(root=None, *, broker=None, delivery=None):
     app.state.broker = broker
     app.state.patrol = patrol
     return app
+
+
+def create_agent(root=None, *, broker=None, delivery=None):
+    root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
+    profile = cloud_primary(root)
+    if profile is None or profile['phase'] != 'cloud':
+        raise RuntimeError('hardware_agent_requires_cloud_primary')
+    broker = broker if broker is not None else EpFleetBroker(root)
+    credential = root / '.runtime/patrol-delivery.dpapi'
+    if delivery is None and credential.is_file():
+        from edge_hub.patrol_delivery import PatrolDelivery
+        delivery = PatrolDelivery.load(root / '.runtime/patrol-outbox', profile['origin'], credential)
+    patrol = None
+    if delivery is not None:
+        from edge_hub.ep_patrol import EpPatrol
+        patrol = EpPatrol(broker.patrol_frame, delivery, root / '.runtime/patrol-outbox',
+                          context_source=broker.patrol_context, arm_context=broker.arm_patrol_context)
+        broker.patrol = patrol
+        original_snapshot = broker.fleet_snapshot
+        def delivery_snapshot():
+            return {**original_snapshot(), 'delivery': delivery.status()}
+        broker.fleet_snapshot = delivery_snapshot
+    return _build_agent(
+        root,
+        broker=broker,
+        delivery=delivery,
+        patrol=patrol,
+        mode='hardware-only',
+        cloud_origin=profile['origin'],
+    )
+
+
+def create_offline_agent(root=None, *, broker=None):
+    """Create a standalone offline loopback robot console without cloud_primary."""
+    root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
+    broker = broker if broker is not None else EpFleetBroker(root)
+    return _build_agent(
+        root,
+        broker=broker,
+        delivery=None,
+        patrol=None,
+        mode='offline-hardware-only',
+        cloud_origin=None,
+    )
