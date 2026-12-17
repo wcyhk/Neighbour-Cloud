@@ -7,6 +7,9 @@ let ready = false, timer
 function pause() {
   if (ready) frame.contentWindow?.postMessage({ type: 'neighbour-robot-pause' }, location.origin)
 }
+function resume() {
+  if (ready) frame.contentWindow?.postMessage({ type: 'neighbour-robot-resume' }, location.origin)
+}
 function connect() {
   clearTimeout(timer)
   ready = false
@@ -30,6 +33,7 @@ function connect() {
 function read() {
   if (location.hash !== '#robots') { pause(); return }
   if (!frame.getAttribute('src')) connect()
+  else resume()
 }
 retry.addEventListener('click', connect)
 window.addEventListener('message', event => {
@@ -45,6 +49,7 @@ window.addEventListener('message', event => {
     status.textContent = '控制台已載入，請選擇機體。'
     retry.hidden = false
     if (location.hash !== '#robots') pause()
+    else resume()
   }
   if (event.data?.type === 'neighbour-robot-offline') {
     const isOffline = Boolean(event.data.offline)
@@ -67,5 +72,8 @@ window.addEventListener('message', event => {
 })
 window.addEventListener('hashchange', read)
 window.addEventListener('pagehide', pause)
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pause()
+  else if (location.hash === '#robots') resume()
+})
 void read()

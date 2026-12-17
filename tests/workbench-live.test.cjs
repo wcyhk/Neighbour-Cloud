@@ -139,3 +139,61 @@ test('staff correction needs a reason before any write', async()=>{
   assert.ok(!h.calls.some(call=>call.options.method==='PATCH'))
   assert.match(h.nodes.caseStatus.textContent,/更正原因/)
 })
+
+test('cloud workbench pauses when tab/panel is hidden, throttles to 10s/20s, and refreshes on return', async()=>{
+  let now = 100000
+  let fail = false
+  const nodes = Object.fromEntries(['panel-work','operatorKey','caseAlert','caseNewCount','caseActiveCount','caseClosedCount','serviceCases','caseStatus','casesPage','casesPrevious','casesNext'].map(id=>[id,new Element()]))
+  nodes.operatorKey.value = 'synthetic'
+  nodes['panel-work'].hidden = false
+  const events = {}, winEvents = {}, intervals = [], calls = []
+  const answer = {items:[row('a',1)],counts:{new:1},has_more:false,latest_created_at_ms:1}
+  const document = { activeElement:null, title:'管理', hidden:false, getElementById:id=>nodes[id], createElement:tag=>new Element(tag), addEventListener:(name,fn)=>{events[name]=fn} }
+  class FakeDate extends Date { static now() { return now } }
+  const scope = {
+    __NEIGHBOUR_CLOUD__: true,
+    Date: FakeDate,
+    document, AbortSignal, queueMicrotask,
+    addEventListener: (name, fn) => { winEvents[name] = fn },
+    setInterval: fn => intervals.push(fn),
+    fetch: async (url, options) => {
+      calls.push({ url, options })
+      if (fail) throw new Error('offline')
+      return { ok: true, json: async () => answer }
+    },
+  }
+  scope.globalThis = scope
+  vm.runInNewContext(fs.readFileSync('edge_hub/static/service-workbench.js','utf8'), scope)
+  await flush()
+  assert.equal(calls.length, 1)
+
+  // Cloud polling throttles to 10s when visible.
+  now += 5000; intervals[0](); await flush()
+  assert.equal(calls.length, 1)
+  now += 5000; intervals[0](); await flush()
+  assert.equal(calls.length, 2)
+
+  // Hidden panel skips background polling; returning via hashchange refreshes immediately.
+  nodes['panel-work'].hidden = true
+  now += 30000; intervals[0](); await flush()
+  assert.equal(calls.length, 2)
+  nodes['panel-work'].hidden = false
+  winEvents.hashchange(); await flush(); await flush()
+  assert.equal(calls.length, 3)
+
+  // Failure backs off to 20s; visibilitychange back to foreground refreshes immediately.
+  fail = true
+  now += 10000; intervals[0](); await flush()
+  assert.equal(calls.length, 4)
+  now += 15000; intervals[0](); await flush()
+  assert.equal(calls.length, 4)
+  fail = false
+  now += 5000; intervals[0](); await flush()
+  assert.equal(calls.length, 5)
+  document.hidden = true
+  now += 30000; intervals[0](); await flush()
+  assert.equal(calls.length, 5)
+  document.hidden = false
+  events.visibilitychange(); await flush()
+  assert.equal(calls.length, 6)
+})

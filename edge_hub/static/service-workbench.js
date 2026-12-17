@@ -1,11 +1,14 @@
 (() => {
   const node = id => document.getElementById(id)
+  const isCloud = Reflect.get(globalThis, '__NEIGHBOUR_CLOUD__') === true || Reflect.get(globalThis, '__NEIGHBOUR_REMOTE__') === true
   const labels = { general: '一般協助', human_support: '主動聯絡住戶', litter: '垃圾清理', water: '漏水／積水', hazard: '危險情況回報' }
   const states = { new: '待查看', acknowledged: '跟進中', resolved: '已完成' }
   let reading = null
   let updating = false
   let generation = 0
   let offset = 0
+  let nextPollAt = 0
+  const panelHidden = () => document.hidden === true || document.getElementById('panel-work')?.hidden === true
   let latestCreated
   let latestSignalType
   let audioContext
@@ -293,8 +296,12 @@
         }
         if (version === generation)
           render(data)
+        if (isCloud)
+          nextPollAt = Date.now() + 10000
       }
       catch {
+        if (isCloud)
+          nextPollAt = Date.now() + 20000
         if (version !== generation)
           return
         node('caseStatus').textContent = '求助單暫時未能更新，以下不是最新狀態；操作已暫停。'
@@ -345,7 +352,18 @@
     }
   }
   node('serviceCases').addEventListener('focusout', () => queueMicrotask(() => void load()))
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) void load() })
+  document.addEventListener('visibilitychange', () => {
+    if (!panelHidden()) {
+      nextPollAt = 0
+      void load()
+    }
+  })
+  globalThis.addEventListener?.('hashchange', () => queueMicrotask(() => {
+    if (!panelHidden()) {
+      nextPollAt = 0
+      void load()
+    }
+  }))
   node('casesPrevious').addEventListener('click', () => {
     if (!reading && !updating && offset >= 50) {
       offset -= 50
@@ -366,9 +384,14 @@
     filters?.scope(group)
     offset = 0
     generation++
+    nextPollAt = 0
     void load()
   })
   setInterval(() => {
+    if (panelHidden())
+      return
+    if (isCloud && Date.now() < nextPollAt)
+      return
     void load()
   }, 2000)
 })()

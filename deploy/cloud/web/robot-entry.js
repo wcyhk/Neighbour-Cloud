@@ -28,8 +28,14 @@ try {
     parent.postMessage({ type: 'neighbour-robot-size', height: Math.ceil(body.getBoundingClientRect().height) }, location.origin)
   }).observe(body)
   window.addEventListener('message', event => {
-    if (event.source === parent && event.origin === location.origin && event.data?.type === 'neighbour-robot-pause')
+    if (event.source !== parent || event.origin !== location.origin) return
+    if (event.data?.type === 'neighbour-robot-pause') {
       window.dispatchEvent(new Event('blur'))
+      window.dispatchEvent(new CustomEvent('neighbour-robot-visibility', { detail: { paused: true } }))
+    }
+    else if (event.data?.type === 'neighbour-robot-resume') {
+      window.dispatchEvent(new CustomEvent('neighbour-robot-visibility', { detail: { paused: false } }))
+    }
   })
   window.addEventListener('pagehide', () => transport.clearAuth(), { once: true })
 }

@@ -3,6 +3,7 @@ globalThis.EpFleetKeys = Object.freeze({ w: 'forward', arrowup: 'forward', s: 'b
 
 if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') {
   const hardwareOnly = document.body.dataset.hardwareOnly === 'true'
+  const isCloud = Reflect.get(globalThis, '__NEIGHBOUR_CLOUD__') === true
   const node = id => document.getElementById(id)
   const clamp = (min, max, value) => Math.max(min, Math.min(max, value))
   const EDGE_ZONE = 0.22
@@ -18,6 +19,9 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
   let switching = false
   let qrUrl = ''
   let polling = false
+  let panelPaused = false
+  let pollFailures = 0
+  let nextPollAt = 0
   let controlFault = false
   let manualOperation = true
   let viewEpoch = 0
@@ -320,8 +324,26 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
       node('deviceList').append(card)
     }
   }
-  async function poll() {
-    if (polling || document.hidden)
+  function hasConnectedDevice() {
+    for (const model of models.values()) {
+      if (model.connection === 'connected')
+        return true
+    }
+    return false
+  }
+  function cloudPollDelay() {
+    if (pollFailures > 0)
+      return Math.min(15000, 3000 * (2 ** (pollFailures - 1)))
+    return hasConnectedDevice() ? 2000 : 3000
+  }
+  function resetPollBackoff() {
+    pollFailures = 0
+    nextPollAt = 0
+  }
+  async function poll(force = false) {
+    if (polling || document.hidden || panelPaused)
+      return
+    if (isCloud && force !== true && Date.now() < nextPollAt)
       return
     polling = true
     try {
@@ -379,10 +401,16 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
         node('devicesView').hidden = false
       }
       updateControls()
+      pollFailures = 0
+      if (isCloud)
+        nextPollAt = Date.now() + cloudPollDelay()
       if (window.parent && window.parent !== window)
         window.parent.postMessage({ type: 'neighbour-robot-offline', offline: false }, window.location.origin)
     }
     catch (error) {
+      pollFailures = Math.min(pollFailures + 1, 4)
+      if (isCloud)
+        nextPollAt = Date.now() + cloudPollDelay()
       for (const model of models.values()) model.connection = 'not_connected'
       await releaseAll()
       updateControls()
@@ -785,7 +813,8 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
     await closeViews()
     try {
       await api('disconnect', {}, 'POST', false, id)
-      await poll()
+      resetPollBackoff()
+      await poll(true)
     }
     catch (error) { node('fleetNotice').textContent = error.message }
   })
@@ -871,7 +900,8 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
     setDirectStatus('正在透過筆電直連 EP（192.168.2.1）…')
     try {
       await api('direct-ap', {}, 'POST', false)
-      await poll()
+      resetPollBackoff()
+      await poll(true)
       showList()
       const readyMessage = '已透過直連模式連上 EP；請點選「開啟遙控」查看畫面。'
       setDirectStatus(readyMessage)
@@ -926,6 +956,15 @@ if (typeof document !== 'undefined' && document.body?.dataset.epUi === 'fleet') 
   window.addEventListener('pagehide', () => { stopInfrared(); void closeViews() })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { stopInfrared(); void closeViews() }
+    else if (isCloud && !panelPaused) { resetPollBackoff(); void poll(true) }
+  })
+  window.addEventListener('neighbour-robot-visibility', (event) => {
+    const paused = event?.detail?.paused === true
+    if (paused === panelPaused)
+      return
+    panelPaused = paused
+    if (paused) { stopInfrared(); void closeViews() }
+    else { resetPollBackoff(); void poll(true) }
   })
   setInterval(poll, 800)
   async function configurePatrol(toggle = false) {

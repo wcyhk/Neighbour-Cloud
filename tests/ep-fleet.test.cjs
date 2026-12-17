@@ -458,3 +458,95 @@ test('keyboard G toggles gimbal follow mode cleanly', async () => {
   assert.deepEqual(followCall.body, { enabled: false })
   assert.equal(f.nodes.get('followSelected').textContent, '跟隨：關')
 })
+
+test('cloud fleet polling pauses off-tab, backs off when offline, and resumes immediately', async () => {
+  let now = 100000
+  let offline = false
+  let pollHandler
+  const fleetCalls = []
+  const nodes = new Map()
+  const events = {}
+  const docEvents = {}
+  function makeNode(tag = 'div') {
+    const item = { tagName: tag.toUpperCase(), dataset: {}, value: '', textContent: '', hidden: false,
+      className: '', children: [], listeners: {}, classList: { toggle() {} },
+      addEventListener(name, fn) { this.listeners[name] = fn },
+      append(...items) { this.children.push(...items) },
+      replaceChildren(...items) { this.children = items },
+      setAttribute() {}, setPointerCapture() {}, showModal() {}, close() {} }
+    item.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 })
+    return item
+  }
+  const document = {
+    body: { dataset: { epUi: 'fleet', hardwareOnly: 'true' } },
+    hidden: false,
+    getElementById(id) { if (!nodes.has(id)) nodes.set(id, makeNode()); return nodes.get(id) },
+    querySelectorAll() { return [] },
+    createElement: tag => makeNode(tag),
+    addEventListener(name, fn) { docEvents[name] = fn },
+  }
+  const FakeDate = { now: () => now }
+  const context = vm.createContext({
+    __NEIGHBOUR_CLOUD__: true, Date: FakeDate, Blob, Uint8Array, atob, AbortController, AbortSignal,
+    setTimeout() { return 1 }, clearTimeout() {},
+    setInterval(handler, ms) { if (ms === 800) pollHandler = handler },
+    URL: { createObjectURL: () => 'blob:cloud', revokeObjectURL() {} },
+    document,
+    window: { addEventListener(name, fn) { events[name] = fn }, location: { origin: 'https://cloud.test' }, parent: null },
+    fetch: async (url) => {
+      if (url.endsWith('/fleet')) {
+        fleetCalls.push(now)
+        if (offline) return { ok: false, status: 503, json: async () => ({ detail: '現場機械人連接程式未在線。' }) }
+        return { ok: true, status: 200, json: async () => ({ devices: [], qr_revision: 'r1', safety_hold: false, manual_only: true }) }
+      }
+      if (url.endsWith('/qr')) return { ok: true, status: 200, json: async () => ({ svg_base64: null }) }
+      return { ok: true, status: 200, json: async () => ({}) }
+    },
+  })
+  context.window.parent = context.window
+  context.globalThis = context
+  vm.runInContext(manual, context)
+  vm.runInContext(fleet, context)
+  await flush(); await flush()
+  assert.equal(fleetCalls.length, 1)
+
+  // Idle cloud polling throttles to 3000ms.
+  now += 2000; await pollHandler(); await flush()
+  assert.equal(fleetCalls.length, 1)
+  now += 1000; await pollHandler(); await flush()
+  assert.equal(fleetCalls.length, 2)
+
+  // Switching away from #robots pauses background polling completely.
+  events['neighbour-robot-visibility']({ detail: { paused: true } })
+  now += 60000; await pollHandler(); await flush()
+  assert.equal(fleetCalls.length, 2)
+
+  // Switching back resumes and polls immediately.
+  events['neighbour-robot-visibility']({ detail: { paused: false } })
+  await flush(); await flush()
+  assert.equal(fleetCalls.length, 3)
+
+  // Offline errors back off 3s -> 6s -> 12s -> 15s cap.
+  offline = true
+  now += 3000; await pollHandler(); await flush()
+  assert.equal(fleetCalls.length, 4)
+  now += 2000; await pollHandler(); await flush()
+  assert.equal(fleetCalls.length, 4)
+  now += 1000; await pollHandler(); await flush()
+  assert.equal(fleetCalls.length, 5)
+  now += 5000; await pollHandler(); await flush()
+  assert.equal(fleetCalls.length, 5)
+  now += 1000; await pollHandler(); await flush()
+  assert.equal(fleetCalls.length, 6)
+  now += 11000; await pollHandler(); await flush()
+  assert.equal(fleetCalls.length, 6)
+  now += 1000; await pollHandler(); await flush()
+  assert.equal(fleetCalls.length, 7)
+
+  // Returning to foreground resets backoff and polls immediately.
+  offline = false
+  document.hidden = false
+  docEvents.visibilitychange()
+  await flush(); await flush()
+  assert.equal(fleetCalls.length, 8)
+})

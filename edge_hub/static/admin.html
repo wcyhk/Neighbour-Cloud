@@ -64,12 +64,18 @@
     let eventsLoading = false
     let eventOffset = 0
     let eventGeneration = 0
+    let eventsNextPollAt = 0
+    const isCloudEvents = Reflect.get(globalThis, '__NEIGHBOUR_CLOUD__') === true || Reflect.get(globalThis, '__NEIGHBOUR_REMOTE__') === true
     const eventFilters = globalThis.ZhiweiWorkFilters?.create(document.querySelector('#eventFilters'), { events: true, onChange() {
       eventOffset = 0; eventGeneration++; void loadEvents()
     } })
-    async function loadEvents() {
+    async function loadEvents(scheduled = false) {
+      if (document.hidden)
+        return
       const panel = document.querySelector('#eventsPanel')
       if (panel && (panel.hidden || document.querySelector('#panel-work')?.hidden))
+        return
+      if (scheduled === true && isCloudEvents && Date.now() < eventsNextPollAt)
         return
       if (eventsLoading)
         return
@@ -231,8 +237,10 @@
         document.querySelector('#eventsPrevious').disabled = eventOffset === 0
         document.querySelector('#eventsNext').disabled = eventPage.has_more !== true
         statsText.textContent = '最近載入的回報；歷史演練已收起，原紀錄仍保留。'
+        if (isCloudEvents) eventsNextPollAt = Date.now() + 10000
       }
       catch {
+        if (isCloudEvents) eventsNextPollAt = Date.now() + 20000
         if (version !== eventGeneration) return
         document.querySelector('#eventsPrevious').disabled = true
         document.querySelector('#eventsNext').disabled = true
@@ -267,7 +275,9 @@
     })
     document.querySelector('#refreshEvents').addEventListener('click', loadEvents)
     loadEvents()
-    document.addEventListener?.('worksectionchange', () => { void Promise.resolve().then(loadEvents) })
-    setInterval(loadEvents, 2000)
+    document.addEventListener?.('worksectionchange', () => { eventsNextPollAt = 0; void Promise.resolve().then(() => loadEvents()) })
+    document.addEventListener?.('visibilitychange', () => { if (!document.hidden) { eventsNextPollAt = 0; void loadEvents() } })
+    globalThis.addEventListener?.('hashchange', () => { queueMicrotask(() => { eventsNextPollAt = 0; void loadEvents() }) })
+    setInterval(() => { void loadEvents(true) }, 2000)
 
 </script><script src="/assets/service/work-sections.js" defer></script><script src="/assets/service/service-workbench.js" defer></script><script src="/assets/service/api-quota.js" defer></script><script src="/assets/service/estate-management.js" defer></script><script src="/assets/service/service-shell.js" defer></script><script src="/assets/service/workspace-navigation.js" defer></script></body></html>
