@@ -138,3 +138,50 @@ def create_offline_agent(root=None, *, broker=None):
         mode='offline-hardware-only',
         cloud_origin=None,
     )
+
+
+def _open_when_ready(url: str, health_url: str) -> None:
+    """Poll local /health and open the console URL in the default browser once."""
+    import time
+    import urllib.request
+    import webbrowser
+
+    for _ in range(40):
+        try:
+            with urllib.request.urlopen(health_url, timeout=1) as response:
+                if response.status == 200:
+                    webbrowser.open(url)
+                    return
+        except OSError:
+            pass
+        time.sleep(0.25)
+
+
+def main() -> int:
+    """Run the offline hardware-only loopback console server."""
+    import argparse
+    import threading
+
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description='Run offline Neighbour EP robot console.')
+    parser.add_argument('--host', default='127.0.0.1')
+    parser.add_argument('--port', type=int, default=8000)
+    parser.add_argument('--open-browser', action='store_true')
+    args = parser.parse_args()
+    if args.open_browser:
+        health_url = f'http://{args.host}:{args.port}/health'
+        console_url = f'http://{args.host}:{args.port}/robots'
+        threading.Thread(target=_open_when_ready, args=(console_url, health_url), daemon=True).start()
+    uvicorn.run(
+        'edge_hub.hardware_agent:create_offline_agent',
+        factory=True,
+        host=args.host,
+        port=args.port,
+        access_log=False,
+    )
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

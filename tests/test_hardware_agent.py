@@ -228,3 +228,15 @@ def test_prepare_ep_offline_zip_fallback_without_git(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match='unsafe_sdk_archive_entry'):
         prepare_ep_offline.ensure_sdk_source(tmp_path / 'bad-source')
+
+
+def test_windows_offline_launcher_uses_crlf_and_safe_quoting():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    raw = (root / 'START-ROBOT-OFFLINE.cmd').read_bytes()
+    assert b'\r\n' in raw
+    assert raw.count(b'\n') == raw.count(b'\r\n')
+    assert b'\\"' not in raw
+    text = raw.decode('ascii')
+    assert 'edge_hub.hardware_agent --open-browser' in text

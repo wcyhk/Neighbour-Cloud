@@ -31,21 +31,11 @@ if [ ! -x "$EP_PYTHON" ] || [ ! -f "$EP_SOURCE" ]; then
   "$PYTHON_BIN" "$ROOT/tools/prepare_ep_offline.py" --root "$ROOT"
 fi
 
-if "$PYTHON_BIN" -c "import socket, sys; s=socket.socket(); s.settimeout(0.5); sys.exit(0 if s.connect_ex(('127.0.0.1', 8000)) == 0 else 1)"; then
+if "$PYTHON_BIN" -c "import socket, sys; s=socket.socket(); s.settimeout(0.5); rc=s.connect_ex(('127.0.0.1', 8000)); s.close(); sys.exit(0 if rc == 0 else 1)"; then
   echo "[鄰伴線下機械人控制台] 127.0.0.1:8000 已在運行中，正在開啟瀏覽器..."
   open "$CONSOLE_URL"
   exit 0
 fi
 
-(
-  for _ in $(seq 1 40); do
-    if "$PYTHON_BIN" -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=1)" >/dev/null 2>&1; then
-      open "$CONSOLE_URL"
-      exit 0
-    fi
-    sleep 0.25
-  done
-) &
-
 echo "[鄰伴線下機械人控制台] 啟動純線下控制台 ($CONSOLE_URL) — 不會自動連線機器人，不寫入居民資料。"
-exec "$PYTHON_BIN" -m uvicorn edge_hub.hardware_agent:create_offline_agent --factory --host 127.0.0.1 --port 8000 --no-access-log
+exec "$PYTHON_BIN" -m edge_hub.hardware_agent --open-browser
