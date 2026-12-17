@@ -34,12 +34,30 @@ def _make_ops(tmp_path):
 
 
 def test_extract_client_ip_priority_and_sanitization():
+    # Spoofed CF-Connecting-IP / X-Real-IP / leftmost XFF are ignored by default when behind proxy.
     req1 = SimpleNamespace(
-        headers={'cf-connecting-ip': '203.0.113.9', 'x-forwarded-for': '198.51.100.2, 10.0.0.1'},
+        headers={
+            'cf-connecting-ip': '203.0.113.9',
+            'x-real-ip': '203.0.113.88',
+            'x-forwarded-for': '203.0.113.77, 198.51.100.2, 10.0.0.1',
+        },
         client=SimpleNamespace(host='127.0.0.1'),
     )
-    assert extract_client_ip(req1) == '203.0.113.9'
+    assert extract_client_ip(req1) == '198.51.100.2'
+    assert extract_client_ip(req1, trust_cf_headers=True) == '203.0.113.9'
 
+    # Direct public peer connection ignores all forwarding headers.
+    req_direct = SimpleNamespace(
+        headers={
+            'cf-connecting-ip': '203.0.113.9',
+            'true-client-ip': '203.0.113.10',
+            'x-forwarded-for': '203.0.113.11',
+        },
+        client=SimpleNamespace(host='192.0.2.44'),
+    )
+    assert extract_client_ip(req_direct, trust_cf_headers=True) == '192.0.2.44'
+
+    # Render True-Client-IP overrides XFF when CF headers are not enabled, and invalid XFF entries are skipped.
     req2 = SimpleNamespace(
         headers={'x-forwarded-for': 'invalid-ip, 2001:db8::1, 10.0.0.5'},
         client=SimpleNamespace(host='127.0.0.1'),
@@ -47,10 +65,10 @@ def test_extract_client_ip_priority_and_sanitization():
     assert extract_client_ip(req2) == '2001:db8::1'
 
     req3 = SimpleNamespace(
-        headers={'x-real-ip': 'not-an-ip<script>'},
-        client=SimpleNamespace(host='192.0.2.44'),
+        headers={'x-real-ip': 'not-an-ip<script>', 'true-client-ip': '198.51.100.77'},
+        client=SimpleNamespace(host='10.0.0.9'),
     )
-    assert extract_client_ip(req3) == '192.0.2.44'
+    assert extract_client_ip(req3) == '198.51.100.77'
 
 
 def test_parse_device_info_android_iphone_and_desktop():
@@ -238,7 +256,7 @@ def test_visitor_http_endpoints_auth_and_sanitization(visitor_api):
     data = listing.json()
     assert data['summary']['total_visits'] >= 1
     row = data['events'][0]
-    assert row['ip'] == '203.0.113.55'
+    assert row['ip'] == '198.51.100.12'
     assert row['device_label'] == '校長室 iPhone'
     assert '\r' not in row['device_summary'] and '\n' not in row['device_summary']
 

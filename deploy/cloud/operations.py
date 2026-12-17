@@ -26,6 +26,7 @@ class Operations:
     def __init__(self, db, key):
         self.db, self.lock = db, threading.RLock()
         self.cipher = AESGCM(hmac.digest(key, b'neighbour-operations-encryption-v1', 'sha256'))
+        self.evidence_key = hmac.digest(key, b'neighbour-security-evidence-hmac-v1', 'sha256')
         db.execute('SELECT namespace,identity,payload FROM cloud_operations LIMIT 0')
 
     def get(self, namespace, identity, default=None):

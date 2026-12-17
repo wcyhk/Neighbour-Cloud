@@ -8,6 +8,11 @@ if (card) {
   const summaryNode = document.getElementById('visitorSummary')
   const hourlyNode = document.getElementById('visitorHourly')
   const rowsNode = document.getElementById('visitorRows')
+  const secStatusNode = document.getElementById('securityStatus')
+  const secSummaryNode = document.getElementById('securitySummary')
+  const secRowsNode = document.getElementById('securityRows')
+  const secExportCsvBtn = document.getElementById('securityExportCsv')
+  const secExportJsonBtn = document.getElementById('securityExportJson')
   let loading = false
   let editingDevice = ''
 
@@ -159,17 +164,80 @@ if (card) {
     }))
   }
 
+  function buildSecurityQuery() {
+    const raw = rangeSelect?.value || 'days:7'
+    if (raw.startsWith('date:'))
+      return 'days=90&limit=100'
+    const days = Number(raw.startsWith('days:') ? raw.slice(5) : 7)
+    return `days=${Number.isInteger(days) && days >= 1 && days <= 90 ? days : 7}&limit=100`
+  }
+
+  function renderSecuritySummary(summary) {
+    if (!secSummaryNode) return
+    const topIp = Array.isArray(summary?.top_ips) && summary.top_ips.length
+      ? `${summary.top_ips[0].ip} (${summary.top_ips[0].blocked_requests})`
+      : '無'
+    const items = [
+      ['異常事件', `${summary?.total_incidents ?? 0} 宗`],
+      ['已攔截請求', `${summary?.total_blocked_requests ?? 0} 次`],
+      ['涉及來源 IP', `${summary?.unique_ips ?? 0} 個`],
+      ['最高頻來源', topIp],
+    ]
+    secSummaryNode.replaceChildren(...items.map(([label, value]) => {
+      const box = el('div', undefined, 'visitor-metric')
+      box.append(el('span', label), el('strong', value))
+      return box
+    }))
+  }
+
+  function renderSecurityRows(events) {
+    if (!secRowsNode) return
+    if (!Array.isArray(events) || !events.length) {
+      const tr = el('tr')
+      const td = el('td', '此範圍暫無限流或異常認證攔截紀錄。')
+      td.colSpan = 5
+      tr.append(td)
+      secRowsNode.replaceChildren(tr)
+      return
+    }
+    secRowsNode.replaceChildren(...events.map((item) => {
+      const tr = el('tr')
+      const timeCell = el('td', item.at_hkt || item.at_utc || '')
+      const ruleCell = el('td')
+      ruleCell.append(el('strong', item.rule || 'unknown'), el('small', `${item.method || ''} ${item.path || ''}`.trim()))
+      const countCell = el('td', `${item.blocked_count ?? 1} 次`)
+      const ipCell = el('td', item.ip || 'unknown')
+      const traceText = [
+        item.cf_ray ? `CF-Ray: ${item.cf_ray}` : '',
+        item.cf_country ? `地區: ${item.cf_country}` : '',
+        item.xff_chain ? `XFF: ${item.xff_chain}` : '',
+        item.user_agent || '',
+      ].filter(Boolean).join(' · ')
+      const traceCell = el('td', traceText || '—')
+      tr.append(timeCell, ruleCell, countCell, ipCell, traceCell)
+      return tr
+    }))
+  }
+
   async function loadVisitors(force = false) {
     if (loading || (!force && !panelVisible())) return
     loading = true
     if (refreshButton) refreshButton.disabled = true
     statusNode.textContent = '正在載入訪客統計…'
     try {
-      const response = await cloudFetch(`/api/v1/service-desk/visitors?${buildQuery()}`, {
-        signal: AbortSignal.timeout(12000),
-      })
-      if (!response.ok) throw new Error('visitors_unavailable')
-      const data = await response.json()
+      const [visRes, secRes] = await Promise.allSettled([
+        cloudFetch(`/api/v1/service-desk/visitors?${buildQuery()}`, {
+          signal: AbortSignal.timeout(12000),
+        }),
+        secRowsNode
+          ? cloudFetch(`/api/v1/service-desk/security/rate-limits?${buildSecurityQuery()}`, {
+              signal: AbortSignal.timeout(12000),
+            })
+          : Promise.resolve(null),
+      ])
+      if (visRes.status !== 'fulfilled' || !visRes.value?.ok)
+        throw new Error('visitors_unavailable')
+      const data = await visRes.value.json()
       syncDateOptions(data.available_dates)
       renderSummary(data.summary)
       renderHourly(data.hourly)
@@ -177,6 +245,20 @@ if (card) {
       statusNode.textContent = data.offline && data.notice
         ? data.notice
         : `保留 ${data.retention_days ?? 90} 日 · 已顯示最近 ${Array.isArray(data.events) ? data.events.length : 0} 筆紀錄`
+
+      if (secRowsNode && secStatusNode) {
+        if (secRes.status === 'fulfilled' && secRes.value?.ok) {
+          const secData = await secRes.value.json()
+          renderSecuritySummary(secData.summary)
+          renderSecurityRows(secData.events)
+          secStatusNode.textContent = secData.offline && secData.notice
+            ? secData.notice
+            : `保留 ${secData.retention_days ?? 90} 日 · 已顯示最近 ${Array.isArray(secData.events) ? secData.events.length : 0} 宗異常事件`
+        }
+        else {
+          secStatusNode.textContent = '異常流量紀錄暫時未能載入。'
+        }
+      }
     }
     catch {
       statusNode.textContent = '訪客統計暫時未能載入，請稍後再試。'
@@ -187,6 +269,38 @@ if (card) {
     }
   }
 
+  async function exportEvidence(ext) {
+    if (!secStatusNode) return
+    const btn = ext === 'csv' ? secExportCsvBtn : secExportJsonBtn
+    if (btn) btn.disabled = true
+    secStatusNode.textContent = `正在產生防竄改取證 ${ext.toUpperCase()}…`
+    try {
+      const response = await cloudFetch(`/api/v1/service-desk/security/evidence.${ext}?${buildSecurityQuery()}`, {
+        signal: AbortSignal.timeout(15000),
+      })
+      if (!response.ok) throw new Error('export_failed')
+      const blob = await response.blob()
+      const stamp = new Date().toISOString().slice(0, 10)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `neighbour-security-evidence-${stamp}.${ext}`
+      document.body.append(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      secStatusNode.textContent = `已匯出取證報告（neighbour-security-evidence-${stamp}.${ext}）。`
+    }
+    catch {
+      secStatusNode.textContent = '目前未能匯出取證報告，請確認已連線雲端並稍後再試。'
+    }
+    finally {
+      if (btn) btn.disabled = false
+    }
+  }
+
+  secExportCsvBtn?.addEventListener('click', () => void exportEvidence('csv'))
+  secExportJsonBtn?.addEventListener('click', () => void exportEvidence('json'))
   rangeSelect?.addEventListener('change', () => void loadVisitors(true))
   refreshButton?.addEventListener('click', () => void loadVisitors(true))
   window.addEventListener('hashchange', () => queueMicrotask(() => void loadVisitors()))

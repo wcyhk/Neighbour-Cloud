@@ -897,6 +897,34 @@ def create_offline_platform(
         require_staff()
         raise HTTPException(503, '目前為本機離線模式，未能更新雲端裝置名稱。')
 
+    @app.get('/api/v1/service-desk/security/rate-limits')
+    def offline_list_rate_limits():
+        require_staff()
+        return {
+            'retention_days': 90,
+            'offline': True,
+            'notice': '目前為本機離線模式，連線至雲端後可查看異常流量與限流攔截紀錄。',
+            'available_dates': [],
+            'summary': {
+                'total_incidents': 0,
+                'total_blocked_requests': 0,
+                'unique_ips': 0,
+                'top_ips': [],
+                'by_rule': {},
+            },
+            'events': [],
+        }
+
+    @app.get('/api/v1/service-desk/security/evidence.json')
+    def offline_export_evidence_json():
+        require_staff()
+        raise HTTPException(503, '目前為本機離線模式，連線至雲端後可匯出防竄改取證報告。')
+
+    @app.get('/api/v1/service-desk/security/evidence.csv')
+    def offline_export_evidence_csv():
+        require_staff()
+        raise HTTPException(503, '目前為本機離線模式，連線至雲端後可匯出防竄改取證報告。')
+
     @app.post(TRANSCRIPTION_PATH)
     async def offline_transcription(request: Request):
         if current_principal() is None:
@@ -1150,6 +1178,11 @@ def create_offline_platform(
         private = (
             private_staff_path(req_path, request.method)
             or req_path.startswith(('/api/v1/service-desk/vroid/', '/api/v1/service-desk/visitors/devices/', REVIEWED_MODELS_PATH))
+            or req_path in (
+                '/api/v1/service-desk/security/rate-limits',
+                '/api/v1/service-desk/security/evidence.json',
+                '/api/v1/service-desk/security/evidence.csv',
+            )
             or req_path in ('/api/v1/events.csv', QUOTA_PATH, PRESENTATION_STAFF_PATH)
             or staff_path(req_path)
         )

@@ -7,7 +7,7 @@ The native app/loopback rules are unchanged. No EP/WebSocket or local model.
 import asyncio
 import re
 import sqlite3
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -39,6 +39,7 @@ from deploy.cloud.presentation import PUBLIC_PATH as PRESENTATION_PUBLIC_PATH
 from deploy.cloud.presentation import STAFF_PATH as PRESENTATION_STAFF_PATH
 from deploy.cloud.presentation import Presentation, PresentationEdit
 from deploy.cloud.quota_api import QUOTA_PATH, CloudQuotas, quota_router
+from deploy.cloud.rate_limit import RateLimiter, SecurityAuditLog, security_router
 from deploy.cloud.reviewed_model_api import PATH as REVIEWED_MODELS_PATH
 from deploy.cloud.reviewed_model_api import reviewed_model_router
 from deploy.cloud.reviewed_model_imports import ReviewedModelImporter
@@ -53,6 +54,7 @@ from deploy.cloud.transcription_api import (
     Transcription,
     transcription_router,
 )
+from deploy.cloud.visitor_analytics import extract_client_ip_from_headers
 from deploy.cloud.voice_api import STREAM_PATHS, CloudVoiceBodyLimit, voice_router
 from deploy.cloud.vroid_api import VroidClient
 from deploy.cloud.vroid_library import Library, library_router
@@ -121,15 +123,78 @@ def validate_origin(origin):
 
 
 class CloudBoundary:
-    def __init__(self, app, services, verifier, origin, *, storage_acceptance=False, web_assets=None, maintenance=None, site_access=None, patrol_ingest=None):
+    def __init__(self, app, services, verifier, origin, *, storage_acceptance=False, web_assets=None,
+                 maintenance=None, site_access=None, patrol_ingest=None, extra_origins=None,
+                 rate_limiter=None, security_log=None, trust_cf_headers=None):
         host = validate_origin(origin)
+        allowed_origins = {host: origin}
+        for extra in (extra_origins or ()):
+            extra_host = validate_origin(extra)
+            allowed_origins[extra_host] = extra
         self.app, self.services, self.verifier = app, services, verifier
         self.origin, self.host = origin, host
+        self.allowed_origins = allowed_origins
         self.storage_acceptance = storage_acceptance
         self.web_assets = web_assets or CloudWebAssets(governance=maintenance is not None)
         self.maintenance = maintenance
         self.site_access = site_access
         self.patrol_ingest = patrol_ingest
+        self.rate_limiter = rate_limiter
+        self.security_log = security_log
+        self.trust_cf_headers = trust_cf_headers
+
+    async def _log_security_incident(self, *, ip: str, rule: str, method: str, path: str,
+                                      forensics: dict[str, str]) -> None:
+        if self.security_log is None:
+            return
+        with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
+            await run_in_threadpool(
+                self.security_log.record,
+                ip=ip,
+                rule=rule,
+                method=method,
+                path=path,
+                **forensics,
+            )
+
+    def _collect_forensics(self, headers, client_tuple) -> tuple[str, dict[str, str]]:
+        def header_value(name: str) -> str:
+            target = name.lower().encode('ascii')
+            for k, v in headers:
+                if k.lower() == target:
+                    return v.decode('latin-1', errors='replace')
+            return ''
+
+        client_host = str(client_tuple[0]) if isinstance(client_tuple, (tuple, list)) and client_tuple else ''
+        client_ip = extract_client_ip_from_headers(header_value, client_host, trust_cf_headers=self.trust_cf_headers)
+        forensics = {
+            'user_agent': header_value('user-agent'),
+            'cf_ray': header_value('cf-ray'),
+            'cf_country': header_value('cf-ipcountry'),
+            'xff_chain': header_value('x-forwarded-for'),
+            'accept_language': header_value('accept-language'),
+            'sec_ch_ua_platform': header_value('sec-ch-ua-platform'),
+            'sec_ch_ua_model': header_value('sec-ch-ua-model'),
+            'host': header_value('host'),
+            'origin': header_value('origin'),
+        }
+        return client_ip, forensics
+
+    async def _reject_rate_limited(self, scope, receive, send, *, retry_after: int,
+                                   ip: str, rule: str, method: str, path: str,
+                                   forensics: dict[str, str]) -> None:
+        await self._log_security_incident(
+            ip=ip, rule=rule, method=method, path=path, forensics=forensics,
+        )
+        await JSONResponse(
+            {'detail': '請求過於頻繁，請稍後再試。', 'code': 'rate_limited'},
+            status_code=429,
+            headers={
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+                'Retry-After': str(max(1, retry_after)),
+            },
+        )(scope, receive, send)
 
     async def __call__(self, scope, receive, send):
         if scope['type'] == 'lifespan':
@@ -144,14 +209,29 @@ class CloudBoundary:
                 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})(scope, receive, send)
 
         headers = scope.get('headers', [])
+        path, method = scope.get('path', ''), scope.get('method', '')
+        client_ip, forensics = self._collect_forensics(headers, scope.get('client'))
+
+        async def reject_forbidden(message):
+            if self.rate_limiter is not None and self.rate_limiter.record_forbidden(client_ip):
+                await self._log_security_incident(
+                    ip=client_ip, rule='host_origin_reject', method=method, path=path, forensics=forensics,
+                )
+            return await reject(403, message)
+
         hosts = [v for k, v in headers if k.lower() == b'host']
         origins = [v for k, v in headers if k.lower() == b'origin']
-        if (scope.get('scheme') != 'https' or hosts != [self.host.encode('ascii')]
-                or len(origins) > 1 or (origins and origins != [self.origin.encode('ascii')])):
-            return await reject(403, '請使用已核准的安全入口。')
-        path, method = scope.get('path', ''), scope.get('method', '')
+        if scope.get('scheme') != 'https' or len(hosts) != 1:
+            return await reject_forbidden('請使用已核准的安全入口。')
+        try:
+            req_host = hosts[0].decode('ascii')
+        except UnicodeDecodeError:
+            return await reject_forbidden('請使用已核准的安全入口。')
+        expected_origin = self.allowed_origins.get(req_host)
+        if expected_origin is None or len(origins) > 1 or (origins and origins != [expected_origin.encode('ascii')]):
+            return await reject_forbidden('請使用已核准的安全入口。')
         if method not in ('GET', 'HEAD', 'OPTIONS') and not origins:
-            return await reject(403, '請從同一個服務頁面操作。')
+            return await reject_forbidden('請從同一個服務頁面操作。')
         if path == '/health' and method in ('GET', 'HEAD'):
             return await self.app(scope, receive, send)
         if method in ('GET', 'HEAD'):
@@ -185,12 +265,36 @@ class CloudBoundary:
             return await reject(404, '此雲端入口未提供這項功能。')
         if self.services.closed or not self.app.state.started:
             return await reject(503, '服務暫時未能使用。')
+
+        if self.rate_limiter is not None:
+            allowed, rule_name, retry_after = self.rate_limiter.check(client_ip, method, path)
+            if not allowed:
+                return await self._reject_rate_limited(
+                    scope, receive, send, retry_after=retry_after, ip=client_ip,
+                    rule=rule_name, method=method, path=path, forensics=forensics,
+                )
+
         if self.site_access is not None and path == ACCESS_PATH and method == 'POST':
             return await self.app(scope, receive, send)
+
+        async def handle_auth_failure(message: str):
+            if self.rate_limiter is not None:
+                locked, lock_retry = self.rate_limiter.is_auth_locked(client_ip)
+                if locked:
+                    return await self._reject_rate_limited(
+                        scope, receive, send, retry_after=lock_retry, ip=client_ip,
+                        rule='auth_fail', method=method, path=path, forensics=forensics,
+                    )
+                if self.rate_limiter.record_auth_failure(client_ip):
+                    await self._log_security_incident(
+                        ip=client_ip, rule='auth_fail', method=method, path=path, forensics=forensics,
+                    )
+            return await reject(401, message)
+
         credentials = [v for k, v in headers if k.lower() == b'authorization']
         if (len(credentials) != 1 or not credentials[0].startswith(b'Bearer ')
                 or not 8 <= len(credentials[0]) <= 16391):
-            return await reject(401, '請先使用已核准的 Google 帳戶登入。')
+            return await handle_auth_failure('請先使用已核准的 Google 帳戶登入。')
         try:
             token = credentials[0][7:].decode('ascii')
             site = (await run_in_threadpool(self.patrol_ingest.identity, token)
@@ -199,7 +303,7 @@ class CloudBoundary:
             principal = (Principal(site, '', 'patrol-site') if site else await (self.site_access.verify(token)
                 if self.site_access is not None and self.site_access.owns(token) else self.verifier.verify(token)))
         except (InvalidIdentity, UnicodeError):
-            return await reject(401, '登入憑證未獲接納，請重新登入。')
+            return await handle_auth_failure('登入憑證未獲接納，請重新登入。')
         except IdentityUnavailable:
             return await reject(503, '暫時未能核對登入身份，請稍後再試。')
         identity = _principal.set(principal)
@@ -241,7 +345,9 @@ class CloudServiceBodyLimit(ServiceBodyLimitMiddleware):
 
 
 def create_app(services, verifier, *, origin, model_client=None, voice_client=None, quota_client=None,
-               storage_acceptance=False, web_assets=None, maintenance=None, release_probe=None, site_access=None, presentation=None, operations=None, vroid_client=None):
+               storage_acceptance=False, web_assets=None, maintenance=None, release_probe=None, site_access=None,
+               presentation=None, operations=None, vroid_client=None, extra_origins=None, rate_limiter=None,
+               trust_cf_headers=None):
     if (not isinstance(services, CloudServices) or services.closed
             or not isinstance(verifier, GoogleIdentityVerifier) or type(storage_acceptance) is not bool):
         raise ValueError('explicit_open_cloud_services_and_google_verifier_required')
@@ -366,6 +472,9 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
     app.state.started = False
     patrol_ingest = None
     app.state.vroid_library = None
+    app.state.security_log = None
+    active_limiter = rate_limiter if rate_limiter is not None else RateLimiter()
+    app.state.rate_limiter = active_limiter
     if operations is not None:
         from deploy.cloud.case_photo import router as case_photo_router
         from deploy.cloud.patrol_planner import planning_router
@@ -374,6 +483,15 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
         app.include_router(planning_router(operations, require_staff))
         app.state.visitor_analytics = VisitorAnalytics(operations)
         app.include_router(visitor_router(app.state.visitor_analytics, current_principal, require_staff))
+        app.state.security_log = SecurityAuditLog(operations)
+        app.include_router(
+            security_router(
+                app.state.security_log,
+                require_staff,
+                visitor_analytics=app.state.visitor_analytics,
+                origin=origin,
+            )
+        )
         patrol_ingest = PatrolIngest(services, operations)
         app.state.staff_push = StaffPush(operations, services.cases, origin)
         app.include_router(patrol_router(patrol_ingest, require_staff, current_principal))
@@ -422,9 +540,34 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
             return presentation.save(payload)
     if site_access is not None:
         @app.post(ACCESS_PATH)
-        async def site_login(payload: AccessInput):
-            result = await run_in_threadpool(site_access.resident if payload.password is None
-                else lambda: site_access.login(payload.password))
+        async def site_login(request: Request, payload: AccessInput):
+            if payload.password is None:
+                result = await run_in_threadpool(site_access.resident)
+            else:
+                try:
+                    result = await run_in_threadpool(lambda: site_access.login(payload.password))
+                except HTTPException:
+                    if app.state.security_log is not None:
+                        client_host = str(getattr(getattr(request, 'client', None), 'host', '') or '')
+                        ip = extract_client_ip_from_headers(request.headers.get, client_host, trust_cf_headers=trust_cf_headers)
+                        with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
+                            await run_in_threadpool(
+                                app.state.security_log.record,
+                                ip=ip,
+                                rule='login_fail',
+                                method='POST',
+                                path=ACCESS_PATH,
+                                user_agent=request.headers.get('user-agent', ''),
+                                cf_ray=request.headers.get('cf-ray', ''),
+                                cf_country=request.headers.get('cf-ipcountry', ''),
+                                xff_chain=request.headers.get('x-forwarded-for', ''),
+                                accept_language=request.headers.get('accept-language', ''),
+                                sec_ch_ua_platform=request.headers.get('sec-ch-ua-platform', ''),
+                                sec_ch_ua_model=request.headers.get('sec-ch-ua-model', ''),
+                                host=request.headers.get('host', ''),
+                                origin=request.headers.get('origin', ''),
+                            )
+                    raise
             return JSONResponse(result, headers={'Cache-Control': 'no-store'})
     app.include_router(timing_router(resident_request=verified_resident_request, timings=app.state.browser_timings))
     app.add_middleware(CloudServiceBodyLimit)
@@ -448,6 +591,11 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
         private = (private_staff_path(request.url.path, request.method)
                    or request.url.path.startswith('/api/v1/service-desk/vroid/')
                    or request.url.path.startswith('/api/v1/service-desk/visitors/devices/')
+                   or request.url.path in (
+                       '/api/v1/service-desk/security/rate-limits',
+                       '/api/v1/service-desk/security/evidence.json',
+                       '/api/v1/service-desk/security/evidence.csv',
+                   )
                    or request.url.path.startswith(REVIEWED_MODELS_PATH)
                    or request.url.path in ('/api/v1/events.csv', QUOTA_PATH, '/api/v1/governance/audit', PRESENTATION_STAFF_PATH) or staff_path(request.url.path))
         identity = None
@@ -560,4 +708,7 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
             headers={'Content-Disposition': 'attachment; filename="events.csv"'}, background=BackgroundTask(prepared.close))
 
     return CloudBoundary(app, services, verifier, origin, storage_acceptance=storage_acceptance,
-                         web_assets=web_assets, maintenance=maintenance, site_access=site_access, patrol_ingest=patrol_ingest)
+                         web_assets=web_assets, maintenance=maintenance, site_access=site_access,
+                         patrol_ingest=patrol_ingest, extra_origins=extra_origins,
+                         rate_limiter=active_limiter, security_log=app.state.security_log,
+                         trust_cf_headers=trust_cf_headers)

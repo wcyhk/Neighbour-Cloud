@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import os
 import re
 import threading
 import time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Literal
 
@@ -49,6 +51,29 @@ def sanitize_text(value: Any, max_len: int = 80) -> str:
     return re.sub(r'\s+', ' ', cleaned).strip()[:max_len]
 
 
+_INTERNAL_V4 = (
+    ipaddress.ip_network('0.0.0.0/8'),
+    ipaddress.ip_network('10.0.0.0/8'),
+    ipaddress.ip_network('100.64.0.0/10'),
+    ipaddress.ip_network('127.0.0.0/8'),
+    ipaddress.ip_network('169.254.0.0/16'),
+    ipaddress.ip_network('172.16.0.0/12'),
+    ipaddress.ip_network('192.168.0.0/16'),
+)
+_INTERNAL_V6 = (
+    ipaddress.ip_network('::/128'),
+    ipaddress.ip_network('::1/128'),
+    ipaddress.ip_network('fc00::/7'),
+    ipaddress.ip_network('fe80::/10'),
+)
+
+
+def _is_proxy_or_internal_ip(ip_str: str) -> bool:
+    addr = ipaddress.ip_address(ip_str)
+    nets = _INTERNAL_V4 if isinstance(addr, ipaddress.IPv4Address) else _INTERNAL_V6
+    return any(addr in net for net in nets)
+
+
 def _parse_ip_candidate(raw: str) -> str | None:
     candidate = raw.strip().strip('"').strip("'")
     if not candidate:
@@ -65,26 +90,67 @@ def _parse_ip_candidate(raw: str) -> str | None:
         return None
 
 
-def extract_client_ip(request: Request) -> str:
-    headers = request.headers
-    for header_name in ('cf-connecting-ip', 'true-client-ip', 'x-real-ip'):
-        raw = headers.get(header_name, '')
-        if raw:
-            parsed = _parse_ip_candidate(raw)
-            if parsed is not None:
-                return parsed
-    xff = headers.get('x-forwarded-for', '')
+def _read_header(headers: Mapping[str, str] | Callable[[str], str], name: str) -> str:
+    if callable(headers):
+        return headers(name) or ''
+    val = headers.get(name)
+    if val:
+        return val
+    target = name.casefold()
+    for key, item in headers.items():
+        if isinstance(key, str) and key.casefold() == target:
+            return item or ''
+    return ''
+
+
+def extract_client_ip_from_headers(
+    headers: Mapping[str, str] | Callable[[str], str],
+    client_host: str = '',
+    *,
+    trust_cf_headers: bool | None = None,
+) -> str:
+    peer = _parse_ip_candidate(str(client_host or ''))
+    if peer is not None and not _is_proxy_or_internal_ip(peer):
+        # Direct public peer connection without a reverse proxy: never trust forwarding headers.
+        return peer
+
+    use_cf = (
+        os.environ.get('NEIGHBOUR_TRUST_CF_HEADERS') == '1'
+        if trust_cf_headers is None
+        else bool(trust_cf_headers)
+    )
+    if use_cf:
+        cf_ip = _parse_ip_candidate(_read_header(headers, 'cf-connecting-ip'))
+        if cf_ip is not None:
+            return cf_ip
+
+    true_client = _parse_ip_candidate(_read_header(headers, 'true-client-ip'))
+    if true_client is not None:
+        return true_client
+
+    xff = _read_header(headers, 'x-forwarded-for')
     if xff:
-        for part in xff.split(','):
-            parsed = _parse_ip_candidate(part)
-            if parsed is not None:
-                return parsed
-    client_host = getattr(getattr(request, 'client', None), 'host', '') or ''
-    if client_host:
-        parsed = _parse_ip_candidate(str(client_host))
-        if parsed is not None:
-            return parsed
+        parsed_chain = [
+            parsed
+            for part in xff.split(',')
+            if (parsed := _parse_ip_candidate(part)) is not None
+        ]
+        # Walk right-to-left so client-spoofed leftmost entries are ignored in favour of proxy-appended IP.
+        for candidate in reversed(parsed_chain):
+            if not _is_proxy_or_internal_ip(candidate):
+                return candidate
+        if parsed_chain:
+            return parsed_chain[-1]
+
+    if peer is not None:
+        return peer
     return 'unknown'
+
+
+def extract_client_ip(request: Request, *, trust_cf_headers: bool | None = None) -> str:
+    headers = request.headers
+    client_host = str(getattr(getattr(request, 'client', None), 'host', '') or '')
+    return extract_client_ip_from_headers(headers.get, client_host, trust_cf_headers=trust_cf_headers)
 
 
 def _detect_browser(ua: str) -> str:

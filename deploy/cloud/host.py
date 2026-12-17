@@ -185,6 +185,10 @@ class CloudHost:
                     options['operations'] = Operations(db, ledger_key())
                 options['web_assets'] = CloudWebAssets(assets_root, governance=self.release is not None,
                                                        public_resident=public)
+            raw_extra = os.environ.get('NEIGHBOUR_EXTRA_ORIGINS', '')
+            extra_origins = [item.strip() for item in raw_extra.split(',') if item.strip()]
+            if extra_origins:
+                options['extra_origins'] = extra_origins
             return create_app(self._services, verifier, origin=config.origin, **options)
         except BaseException:
             self._close()

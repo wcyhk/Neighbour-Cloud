@@ -1,0 +1,371 @@
+import asyncio
+import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import httpx
+import test_cloud_bootstrap
+import test_cloud_google_identity
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+
+from deploy.cloud.bootstrap import open_services
+from deploy.cloud.google_identity import GoogleIdentityVerifier, Principal
+from deploy.cloud.http_app import create_app
+from deploy.cloud.offline_app import create_offline_platform
+from deploy.cloud.operations import Operations
+from deploy.cloud.operations import migrate as migrate_operations
+from deploy.cloud.rate_limit import (
+    SECURITY_DAY_NAMESPACE,
+    RateLimiter,
+    RateLimitRule,
+    SecurityAuditLog,
+    format_evidence_csv,
+    verify_evidence_bundle,
+)
+from deploy.cloud.site_access import SiteSessions, password_hash
+from deploy.cloud.visitor_analytics import (
+    HKT,
+    VisitInput,
+    VisitorAnalytics,
+    extract_client_ip_from_headers,
+)
+from edge_hub import cloudflare_gemma
+from edge_hub.chat_gateway import completion_payload
+
+prepared = test_cloud_bootstrap.prepared
+seeded = test_cloud_bootstrap.seeded
+keys = test_cloud_google_identity.keys
+
+ORIGIN = 'https://neighbour.example'
+CUSTOM_ORIGIN = 'https://neighbour.wcy.hk'
+
+
+def _make_ops(tmp_path):
+    db = sqlite3.connect(tmp_path / 'ops.sqlite3', check_same_thread=False)
+    migrate_operations(db)
+    return db, Operations(db, b'e' * 32)
+
+
+def _open_test_cloud(
+    seeded,
+    keys,
+    monkeypatch,
+    tmp_path,
+    *,
+    rate_limiter=None,
+    extra_origins=None,
+    trust_cf_headers=None,
+    site_access=None,
+):
+    profile = seeded[0]
+    services = open_services(profile, signing_key_loader=lambda: test_cloud_bootstrap.KEY)
+    db, ops = _make_ops(tmp_path)
+
+    def jwks(_request):
+        return httpx.Response(200, json={'keys': [keys[1]]}, headers={'cache-control': 'max-age=300'})
+
+    async def complete(_payload, **_kwargs):
+        return JSONResponse(completion_payload('測試回覆。', 'gemma-cloudflare-free'))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(jwks))
+    verifier = GoogleIdentityVerifier(
+        test_cloud_google_identity.CLIENT,
+        {'staff-subject': 'staff', 'resident-subject': 'resident'},
+        client=client,
+    )
+    monkeypatch.setattr(cloudflare_gemma, 'complete', complete)
+    app = create_app(
+        services,
+        verifier,
+        origin=ORIGIN,
+        operations=ops,
+        rate_limiter=rate_limiter,
+        extra_origins=extra_origins,
+        trust_cf_headers=trust_cf_headers,
+        site_access=site_access,
+    )
+    staff_headers = {'Authorization': 'Bearer ' + test_cloud_google_identity.token(keys), 'Origin': ORIGIN}
+    resident_headers = {
+        'Authorization': 'Bearer ' + test_cloud_google_identity.token(keys, sub='resident-subject'),
+        'Origin': ORIGIN,
+    }
+    return SimpleNamespace(
+        app=app,
+        services=services,
+        db=db,
+        ops=ops,
+        client_http=client,
+        staff=staff_headers,
+        resident=resident_headers,
+    )
+
+
+def test_extract_client_ip_anti_spoofing_matrix():
+    assert extract_client_ip_from_headers(
+        {'cf-connecting-ip': '198.51.100.1', 'x-forwarded-for': '203.0.113.5'},
+        '192.0.2.10',
+        trust_cf_headers=False,
+    ) == '192.0.2.10'
+    # Behind trusted internal proxy, leftmost spoofed XFF is ignored and rightmost public XFF wins.
+    assert extract_client_ip_from_headers(
+        {'x-forwarded-for': '8.8.8.8, 198.51.100.45, 10.1.2.3'},
+        '100.64.0.8',
+    ) == '198.51.100.45'
+    # CF-Connecting-IP ignored unless trust_cf_headers=True.
+    assert extract_client_ip_from_headers(
+        {'cf-connecting-ip': '203.0.113.99', 'true-client-ip': '198.51.100.88'},
+        '10.0.0.1',
+        trust_cf_headers=False,
+    ) == '198.51.100.88'
+    assert extract_client_ip_from_headers(
+        {'cf-connecting-ip': '203.0.113.99', 'true-client-ip': '198.51.100.88'},
+        '10.0.0.1',
+        trust_cf_headers=True,
+    ) == '203.0.113.99'
+
+
+def test_extract_client_ip_direct_public_peer_always_wins():
+    assert extract_client_ip_from_headers(
+        {'cf-connecting-ip': '198.51.100.1', 'true-client-ip': '198.51.100.2', 'x-forwarded-for': '203.0.113.5'},
+        '192.0.2.10',
+        trust_cf_headers=True,
+    ) == '192.0.2.10'
+
+
+def test_rate_limiter_sliding_window_isolation_and_health():
+    clock = [100.0]
+    limiter = RateLimiter(
+        rules=(
+            RateLimitRule('chat', 2, 60.0, method='POST', exact_paths=('/api/v1/resident/chat',)),
+            RateLimitRule('api_burst', 5, 60.0, method='*', prefix='/api/v1/'),
+        ),
+        now=lambda: clock[0],
+        auth_fail_threshold=3,
+        forbidden_threshold=3,
+    )
+    assert limiter.check('198.51.100.1', 'GET', '/health') == (True, '', 0)
+    for _ in range(10):
+        assert limiter.check('198.51.100.1', 'GET', '/health') == (True, '', 0)
+
+    assert limiter.check('198.51.100.1', 'POST', '/api/v1/resident/chat') == (True, '', 0)
+    assert limiter.check('198.51.100.1', 'POST', '/api/v1/resident/chat') == (True, '', 0)
+    ok, rule, retry = limiter.check('198.51.100.1', 'POST', '/api/v1/resident/chat')
+    assert ok is False and rule == 'chat' and retry >= 1
+    # Different IP remains unaffected.
+    assert limiter.check('198.51.100.2', 'POST', '/api/v1/resident/chat') == (True, '', 0)
+
+    # Window recovery after 61s.
+    clock[0] += 61.0
+    assert limiter.check('198.51.100.1', 'POST', '/api/v1/resident/chat') == (True, '', 0)
+
+    # Auth failures & forbidden threshold.
+    assert limiter.record_auth_failure('198.51.100.3') is False
+    assert limiter.record_auth_failure('198.51.100.3') is False
+    assert limiter.record_auth_failure('198.51.100.3') is True
+    assert limiter.is_auth_locked('198.51.100.3')[0] is True
+    assert limiter.record_forbidden('198.51.100.4') is False
+    assert limiter.record_forbidden('198.51.100.4') is False
+    assert limiter.record_forbidden('198.51.100.4') is True
+
+
+def test_security_audit_log_aggregation_pruning_correlation_and_hmac(tmp_path):
+    db, ops = _make_ops(tmp_path)
+    try:
+        base_dt = datetime(2026, 12, 17, 15, 2, 10, tzinfo=HKT)
+        clock_ms = [int(base_dt.astimezone(UTC).timestamp() * 1000)]
+
+        # Seed a 91-day-old bucket and an exact 90th-day bucket.
+        old_91 = (base_dt.date() - timedelta(days=90)).isoformat()
+        keep_90 = (base_dt.date() - timedelta(days=89)).isoformat()
+        ops.put(SECURITY_DAY_NAMESPACE, old_91, {'date': old_91, 'events': [{'at_ms': 1, 'ip': '192.0.2.91', 'blocked_count': 1}]})
+        ops.put(SECURITY_DAY_NAMESPACE, keep_90, {'date': keep_90, 'events': [{'at_ms': 2, 'ip': '192.0.2.90', 'blocked_count': 1}]})
+
+        analytics = VisitorAnalytics(ops, now=lambda: clock_ms[0])
+        analytics.record_visit(
+            principal=Principal('res-1', '', 'resident'),
+            ip='198.51.100.66',
+            user_agent='Mozilla/5.0 Chrome/131.0',
+            payload=VisitInput(device_id='DEV-CAFE1234', area='resident', host_name='LAB-PC-01'),
+        )
+        analytics.set_device_label('DEV-CAFE1234', '現場電腦一號')
+
+        sec_log = SecurityAuditLog(ops, now_ms=lambda: clock_ms[0], flush_interval=15.0)
+        first = sec_log.record(
+            ip='198.51.100.66',
+            rule='chat',
+            method='POST',
+            path='/api/v1/resident/chat',
+            user_agent='AttackBot/1.0',
+            cf_ray='8f1234567890abcd-HKG',
+            cf_country='HK',
+            xff_chain='1.2.3.4, 198.51.100.66',
+        )
+        assert first == {'flushed': True, 'blocked_count': 1}
+        # Within 15s flush interval: aggregated in memory without extra DB write.
+        clock_ms[0] += 5000
+        second = sec_log.record(ip='198.51.100.66', rule='chat', method='POST', path='/api/v1/resident/chat')
+        assert second == {'flushed': False, 'blocked_count': 2}
+        # After 15s in the same minute: flushes updated count=3.
+        clock_ms[0] += 11000
+        third = sec_log.record(ip='198.51.100.66', rule='chat', method='POST', path='/api/v1/resident/chat')
+        assert third == {'flushed': True, 'blocked_count': 3}
+
+        # Verify 91-day-old bucket was pruned while 90-day bucket remains.
+        assert ops.get(SECURITY_DAY_NAMESPACE, old_91) is None
+        assert ops.get(SECURITY_DAY_NAMESPACE, keep_90) is not None
+
+        bundle = sec_log.build_evidence_bundle(days=7, visitor_analytics=analytics, origin=ORIGIN)
+        assert verify_evidence_bundle(bundle, ops.evidence_key) is True
+        assert bundle['payload']['summary']['total_blocked_requests'] == 3
+        ev = bundle['payload']['events'][0]
+        assert ev['first_at_utc'].endswith('Z') and '.' in ev['first_at_utc']
+        assert ev['xff_chain'] == '1.2.3.4, 198.51.100.66'
+        assert ev['cf_ray'] == '8f1234567890abcd-HKG'
+        assert ev['cf_country'] == 'HK'
+        correlated = bundle['payload']['correlated_visitors_by_ip']['198.51.100.66']
+        assert len(correlated) == 1 and correlated[0]['display_name'] == '現場電腦一號'
+
+        # Tampering with even one field breaks HMAC verification.
+        tampered = json.loads(json.dumps(bundle))
+        tampered['payload']['events'][0]['ip'] = '203.0.113.1'
+        assert verify_evidence_bundle(tampered, ops.evidence_key) is False
+
+        # CSV export contains UTF-8 BOM and neutralizes Excel formula injection.
+        sec_log.record(
+            ip='198.51.100.77',
+            rule='api_burst',
+            method='GET',
+            path='/api/v1/resident/readiness',
+            user_agent='=CMD("calc")',
+        )
+        bundle_csv = sec_log.build_evidence_bundle(days=7, visitor_analytics=analytics, origin=ORIGIN)
+        csv_text = format_evidence_csv(bundle_csv)
+        assert csv_text.startswith('\ufeff')
+        assert "'=CMD" in csv_text
+        assert bundle_csv['server_hmac_sha256'] in csv_text
+    finally:
+        db.close()
+
+
+def test_http_app_rate_limit_login_fail_forbidden_extra_origins_and_export(seeded, keys, monkeypatch, tmp_path):
+    limiter = RateLimiter(
+        rules=(
+            RateLimitRule('chat', 2, 60.0, method='POST', exact_paths=('/api/v1/resident/chat',)),
+            RateLimitRule('api_burst', 50, 60.0, method='*', prefix='/api/v1/'),
+        ),
+        auth_fail_threshold=3,
+        forbidden_threshold=2,
+    )
+    site_sessions = SiteSessions(password_hash('secret-pass-2026'))
+    ctx = _open_test_cloud(
+        seeded,
+        keys,
+        monkeypatch,
+        tmp_path,
+        rate_limiter=limiter,
+        extra_origins=[CUSTOM_ORIGIN],
+        trust_cf_headers=True,
+        site_access=site_sessions,
+    )
+    try:
+        with TestClient(ctx.app, base_url=ORIGIN, client=('10.0.0.2', 1234)) as browser:
+            # 1. Extra origin strict same-origin allowed; mismatched Host/Origin rejected with 403 -> host_origin_reject.
+            ok_custom = browser.get(
+                '/api/v1/resident/readiness',
+                headers={
+                    'Host': 'neighbour.wcy.hk',
+                    'Origin': CUSTOM_ORIGIN,
+                    'Authorization': ctx.resident['Authorization'],
+                    'CF-Connecting-IP': '198.51.100.200',
+                },
+            )
+            assert ok_custom.status_code == 200
+
+            for _ in range(2):
+                bad_origin = browser.get(
+                    '/api/v1/resident/readiness',
+                    headers={
+                        'Host': 'neighbour.wcy.hk',
+                        'Origin': ORIGIN,
+                        'Authorization': ctx.resident['Authorization'],
+                        'CF-Connecting-IP': '198.51.100.201',
+                    },
+                )
+                assert bad_origin.status_code == 403
+
+            # 2. Wrong management password logged immediately as login_fail without storing plaintext password.
+            wrong_pw = browser.post(
+                '/api/v1/resident/access',
+                headers={'Origin': ORIGIN, 'CF-Connecting-IP': '198.51.100.202'},
+                json={'password': 'WrongPassword!999'},
+            )
+            assert wrong_pw.status_code == 401
+
+            # 3. Chat endpoint rate limiting triggers 429 + Retry-After and records forensic event.
+            chat_headers = {**ctx.resident, 'CF-Connecting-IP': '198.51.100.203', 'CF-Ray': 'ray-attack-01'}
+            assert browser.post('/api/v1/resident/chat', headers=chat_headers, json={'messages': [{'role': 'user', 'content': 'hi'}]}).status_code == 200
+            assert browser.post('/api/v1/resident/chat', headers=chat_headers, json={'messages': [{'role': 'user', 'content': 'hi2'}]}).status_code == 200
+            limited = browser.post('/api/v1/resident/chat', headers=chat_headers, json={'messages': [{'role': 'user', 'content': 'hi3'}]})
+            assert limited.status_code == 429
+            assert limited.json()['code'] == 'rate_limited'
+            assert int(limited.headers['retry-after']) >= 1
+
+            # 4. Repeated 401 locks unauthenticated IP at 429 while valid resident/staff on other endpoints remains unaffected.
+            bad_headers = {'Origin': ORIGIN, 'CF-Connecting-IP': '198.51.100.204', 'Authorization': 'Bearer invalid'}
+            for _ in range(3):
+                assert browser.get('/api/v1/service-desk/requests', headers=bad_headers).status_code == 401
+            locked_resp = browser.get('/api/v1/service-desk/requests', headers=bad_headers)
+            assert locked_resp.status_code == 429
+
+            # 5. Unauthenticated / resident calls to security endpoints remain strictly forbidden (401 / 403).
+            for ep in (
+                '/api/v1/service-desk/security/rate-limits',
+                '/api/v1/service-desk/security/evidence.json',
+                '/api/v1/service-desk/security/evidence.csv',
+            ):
+                assert browser.get(ep, headers={'Origin': ORIGIN, 'CF-Connecting-IP': '198.51.100.210'}).status_code == 401
+                assert browser.get(ep, headers={**ctx.resident, 'CF-Connecting-IP': '198.51.100.211'}).status_code == 403
+
+            # 6. Staff can inspect security log and export signed JSON + CSV evidence without leaking password.
+            sec_resp = browser.get('/api/v1/service-desk/security/rate-limits?days=7', headers=ctx.staff)
+            assert sec_resp.status_code == 200
+            rules_seen = {ev['rule'] for ev in sec_resp.json()['events']}
+            assert {'chat', 'auth_fail', 'login_fail', 'host_origin_reject'}.issubset(rules_seen)
+
+            ev_json = browser.get('/api/v1/service-desk/security/evidence.json?days=7', headers=ctx.staff)
+            assert ev_json.status_code == 200
+            assert 'attachment;' in ev_json.headers['content-disposition']
+            bundle = ev_json.json()
+            assert verify_evidence_bundle(bundle, ctx.ops.evidence_key) is True
+            assert 'WrongPassword!999' not in ev_json.text
+
+            ev_csv = browser.get('/api/v1/service-desk/security/evidence.csv?days=7', headers=ctx.staff)
+            assert ev_csv.status_code == 200
+            assert 'text/csv' in ev_csv.headers['content-type']
+            assert 'attachment;' in ev_csv.headers['content-disposition']
+            assert ev_csv.text.startswith('\ufeff')
+            assert 'neighbour-security-evidence-v1' in ev_csv.text
+            assert 'host_origin_reject' in ev_csv.text
+            assert 'login_fail' in ev_csv.text
+            assert 'WrongPassword!999' not in ev_csv.text
+    finally:
+        ctx.services.close()
+        ctx.db.close()
+        asyncio.run(ctx.client_http.aclose())
+
+
+def test_offline_app_security_endpoints_fallback(tmp_path):
+    origin = 'http://127.0.0.1:8080'
+    app = create_offline_platform(storage_root=tmp_path, cloud_origin='')
+    with TestClient(app, base_url=origin) as client:
+        assert client.get('/api/v1/service-desk/security/rate-limits').status_code == 401
+        login = client.post('/api/v1/resident/access', headers={'Origin': origin}, json={'password': 'neighbour'})
+        assert login.status_code == 200
+        headers = {'Authorization': f"Bearer {login.json()['token']}"}
+
+        listed = client.get('/api/v1/service-desk/security/rate-limits', headers=headers)
+        assert listed.status_code == 200 and listed.json()['offline'] is True
+        assert client.get('/api/v1/service-desk/security/evidence.json', headers=headers).status_code == 503
+        assert client.get('/api/v1/service-desk/security/evidence.csv', headers=headers).status_code == 503
