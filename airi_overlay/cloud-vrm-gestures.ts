@@ -5,7 +5,7 @@ import { Box3, Euler, Quaternion, Vector3 } from 'three'
 
 import { fullBodyLedFraming, isAdaptiveResident, isLedExhibitionViewport, residentDisplayMagnification, upperBodyFraming } from './resident-display.js'
 import { readResidentGaze } from './resident-gaze-state.js'
-import { bodyGestureOffsets, continuousWelcomeBody, createResidentMotionDirector, gestureOffsets, isMascotLedMode, mascotFaceOffsets, residentAmbientOffsets } from './resident-gestures.js'
+import { bodyGestureOffsets, continuousWelcomeBody, createResidentMotionDirector, gestureOffsets, isFriendlyResidentMode, mascotFaceOffsets, residentAmbientOffsets } from './resident-gestures.js'
 
 const bones = ['head', 'chest', 'spine', 'leftShoulder', 'rightShoulder', 'leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm', 'leftHand', 'rightHand'] as const
 type GestureBone = typeof bones[number]
@@ -178,7 +178,7 @@ export function residentVrmGesture() {
     const now = performance.now()
     const offsets = gestureOffsets(gesture, now)
     const gaze = readResidentGaze(now)
-    const mascot = isMascotLedMode()
+    const mascot = isFriendlyResidentMode()
     const plan = director.update(now, gesture, !!gaze, mascot)
     const welcome = document.body?.dataset?.cloudView === 'resident' ? continuousWelcomeBody(now, plan.kind === 'care', vrm.meta?.metaVersion, plan) : undefined
     const ambient = welcome ? residentAmbientOffsets(now, plan.kind, !!gaze, mascot, plan) : undefined

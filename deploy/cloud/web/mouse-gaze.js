@@ -107,7 +107,7 @@ export function installMouseGaze(win = globalThis) {
       clearMouseGaze()
   }
 
-  doc.addEventListener('pointermove', onPointerMove, { passive: true })
+  doc.addEventListener('pointermove', onPointerMove, { passive: true, capture: true })
   doc.addEventListener('pointerleave', clearMouseGaze)
   doc.addEventListener('visibilitychange', onVisibilityChange)
   win.addEventListener('blur', clearMouseGaze)
@@ -116,7 +116,7 @@ export function installMouseGaze(win = globalThis) {
   return () => {
     disposed = true
     clearMouseGaze()
-    doc.removeEventListener('pointermove', onPointerMove)
+    doc.removeEventListener('pointermove', onPointerMove, { capture: true })
     doc.removeEventListener('pointerleave', clearMouseGaze)
     doc.removeEventListener('visibilitychange', onVisibilityChange)
     win.removeEventListener('blur', clearMouseGaze)

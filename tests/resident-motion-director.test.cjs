@@ -54,3 +54,25 @@ test('mascotFaceOffsets provides warm smile, blinks and wink in mascot mode, and
  const blink=mascotFaceOffsets(3210,'idle',true,{action:'rest',side:'right',amount:0})
  assert.ok(blink.smile>=0.35&&blink.blinkLeft>0.7&&blink.blinkRight>0.7,'periodic blink while smiling')
 })
+
+test('friendly resident mode keeps smiling and waving alongside active pointer gaze while staying calm in listen/care',async()=>{
+ const {createResidentMotionDirector,mascotFaceOffsets,residentAmbientOffsets}=await load()
+ const d=createResidentMotionDirector()
+ let rightWaves=0,leftWaves=0
+ for(let t=0;t<12000;t+=100){
+  const p=d.update(t,undefined,true,true)
+  const face=mascotFaceOffsets(t,p.kind,true,p)
+  assert.ok(face&&face.smile>=0.38,'keeps smiling during idle even with pointer gaze')
+  if(p.action==='wave'){
+   if(p.side==='right')rightWaves++
+   if(p.side==='left')leftWaves++
+   assert.equal(residentAmbientOffsets(t,'idle',true,true,p).x,0,'ambient head x yields to pointer gaze')
+  }
+ }
+ assert.ok(rightWaves>10&&leftWaves>10,'waves with both hands during idle even when pointer gaze is active')
+ const listenPlan=d.update(12100,{kind:'listen',start:12050,duration:1700,continuous:true},true,true)
+ assert.equal(listenPlan.action,'rest','listening pauses waving')
+ const carePlan=d.update(13000,{kind:'care',start:13000,duration:3300,continuous:true},true,true)
+ assert.equal(carePlan.kind,'care')
+ assert.equal(mascotFaceOffsets(13000,carePlan.kind,true,carePlan),undefined,'care disables smile/wink')
+})

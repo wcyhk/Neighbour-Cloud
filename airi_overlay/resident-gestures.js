@@ -25,6 +25,10 @@ export function isMascotLedMode() {
     return false
   }
 }
+/** Friendly smiling and waving apply across all resident conversation views, never staff settings. */
+export function isFriendlyResidentMode() {
+  return globalThis.document?.body?.dataset?.cloudView === 'resident'
+}
 /** One lightweight director per model. Stores kinds/timestamps, never dialogue. */
 export function createResidentMotionDirector() {
   let epoch

@@ -1,7 +1,7 @@
 import type { MotionManagerPlugin } from './composables/live2d/motion-manager'
 
 import { readResidentGaze, ResidentGazeFilter } from './resident-gaze-state.js'
-import { continuousWelcomeLive2d, createResidentMotionDirector, gestureOffsets, isMascotLedMode, live2dGestureOffsets, mascotFaceOffsets, residentAmbientOffsets } from './resident-gestures.js'
+import { continuousWelcomeLive2d, createResidentMotionDirector, gestureOffsets, isFriendlyResidentMode, live2dGestureOffsets, mascotFaceOffsets, residentAmbientOffsets } from './resident-gestures.js'
 
 export function residentGesturePlugin(): MotionManagerPlugin {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -32,7 +32,7 @@ export function residentGesturePlugin(): MotionManagerPlugin {
     if (document.hidden || reduced.matches)
       gazeFilter.reset()
     const gaze = !document.hidden && !reduced.matches ? gazeFilter.update(readResidentGaze(performance.now()), performance.now()) : undefined
-    const mascot = isMascotLedMode()
+    const mascot = isFriendlyResidentMode()
     const plan = director.update(now, gesture, !!gaze, mascot)
     const welcome = document.body?.dataset?.cloudView === 'resident' && !document.hidden && !reduced.matches
       ? continuousWelcomeLive2d(now, plan.kind === 'care', plan)

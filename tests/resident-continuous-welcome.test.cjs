@@ -125,3 +125,19 @@ test('isMascotLedMode detects narrow portrait and stretched LED displays only, n
   assert.equal(isMascotLedMode(),false,'staff settings never enables mascot wave')
  }finally{Object.assign(global,previous)}
 })
+
+test('isFriendlyResidentMode enables smiling/waving for desktop, mobile and LED resident views, never staff settings',async()=>{
+ const {isFriendlyResidentMode}=await load('airi_overlay/resident-gestures.js')
+ const previous={document:global.document,innerWidth:global.innerWidth,innerHeight:global.innerHeight}
+ try{
+  for(const [w,h] of [[1280,720],[390,844],[256,768]]){
+   global.innerWidth=w;global.innerHeight=h
+   global.document={body:{dataset:{cloudView:'resident'}}}
+   assert.equal(isFriendlyResidentMode(),true,`${w}x${h} resident enables friendly smiling/waving`)
+  }
+  global.document={body:{dataset:{cloudView:'settings'}}}
+  assert.equal(isFriendlyResidentMode(),false,'staff settings never enables friendly smiling/waving')
+  global.document={body:{dataset:{}}}
+  assert.equal(isFriendlyResidentMode(),false,'missing cloudView does not enable friendly smiling/waving')
+ }finally{Object.assign(global,previous)}
+})
