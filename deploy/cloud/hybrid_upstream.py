@@ -1,4 +1,4 @@
-"""Hybrid cloud-first upstream proxy with automatic offline fallback."""
+"""Hybrid cloud-first upstream proxy with automatic offline fallback and sync helpers."""
 from __future__ import annotations
 
 import asyncio
@@ -8,23 +8,31 @@ import time
 from typing import Any
 
 import httpx
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 SAFE_CHAT_KEYS = (
     'messages',
+    'style',
     'stream',
     'session_id',
     'submission_id',
     'profile',
     'native_settings',
+    'airi_system_prompt',
     'temperature',
     'max_tokens',
 )
-CLOUD_MODEL_ID = re.compile(r'^cloud-(?:vrm|live2d|rigby)-[a-f0-9]{64}$')
+CLOUD_MODEL_ID = re.compile(r'^cloud-(?:live2d|vrm|rigby)-[a-f0-9]{64}$')
+PASSTHROUGH_HEADERS = frozenset({
+    'content-type',
+    'content-disposition',
+    'x-resident-search',
+    'x-model-sha256',
+})
 
 
 class HybridCloudUpstream:
-    """Forwards resident AI, voice, and avatar queries to cloud when reachable."""
+    """Forwards resident, staff, voice, and avatar queries to cloud when reachable."""
 
     def __init__(
         self,
@@ -84,6 +92,9 @@ class HybridCloudUpstream:
     def _clear_cooldown(self) -> None:
         self._cooldown_until = 0.0
 
+    def reset_cooldown(self) -> None:
+        self._clear_cooldown()
+
     async def aclose(self) -> None:
         if self._client is not None:
             await self._client.aclose()
@@ -93,6 +104,15 @@ class HybridCloudUpstream:
         if token:
             headers['Authorization'] = f'Bearer {token}'
         return headers
+
+    @staticmethod
+    def _safe_headers(response: httpx.Response) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for key, value in response.headers.items():
+            lower = key.lower()
+            if lower in PASSTHROUGH_HEADERS and lower != 'content-type':
+                out[key] = value
+        return out
 
     async def _ensure_token(self, force_refresh: bool = False) -> str | None:
         if not self.enabled or self._client is None:
@@ -176,42 +196,7 @@ class HybridCloudUpstream:
             return response
         return None
 
-    async def chat(self, payload: dict[str, Any]) -> Response | None:
-        if not self.enabled or self.in_cooldown() or payload.get('_local_only'):
-            return None
-        forward = {key: payload[key] for key in SAFE_CHAT_KEYS if key in payload}
-        if 'messages' not in forward:
-            return None
-        is_stream = bool(forward.get('stream'))
-        timeout = httpx.Timeout(connect=self._connect_timeout, read=self._chat_timeout, write=5.0, pool=2.0)
-        response = await self._send_with_refresh(
-            'POST',
-            '/api/v1/resident/chat',
-            stream=is_stream,
-            timeout=timeout,
-            headers={'Content-Type': 'application/json'},
-            json_body=forward,
-        )
-        if response is None:
-            return None
-        if response.status_code != 200:
-            await response.aclose()
-            self._trip_cooldown()
-            return None
-        if not is_stream:
-            try:
-                data = response.json()
-            except ValueError:
-                await response.aclose()
-                self._trip_cooldown()
-                return None
-            await response.aclose()
-            if not isinstance(data, dict):
-                self._trip_cooldown()
-                return None
-            self._clear_cooldown()
-            return JSONResponse(data)
-
+    async def _relay_stream_response(self, response: httpx.Response) -> StreamingResponse | None:
         iterator = response.aiter_bytes()
         first_chunk = b''
         try:
@@ -228,8 +213,10 @@ class HybridCloudUpstream:
             self._trip_cooldown()
             return None
         self._clear_cooldown()
+        extra = self._safe_headers(response)
+        media_type = response.headers.get('content-type', 'text/event-stream').split(';', 1)[0].strip()
 
-        async def _relay_stream():
+        async def _relay():
             try:
                 yield first_chunk
                 async for chunk in iterator:
@@ -238,8 +225,100 @@ class HybridCloudUpstream:
             finally:
                 await response.aclose()
 
-        media_type = response.headers.get('content-type', 'text/event-stream').split(';', 1)[0].strip()
-        return StreamingResponse(_relay_stream(), media_type=media_type or 'text/event-stream')
+        return StreamingResponse(_relay(), status_code=response.status_code, headers=extra, media_type=media_type or 'text/event-stream')
+
+    async def resident_forward(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: str = '',
+        json_body: Any = None,
+        body: bytes | None = None,
+        stream: bool = False,
+        headers: dict[str, str] | None = None,
+    ) -> Response | None:
+        if not self.enabled or self.in_cooldown():
+            return None
+        if isinstance(json_body, dict) and json_body.get('_local_only'):
+            return None
+        target = f'{path}?{query}' if query else path
+        timeout = httpx.Timeout(connect=self._connect_timeout, read=self._chat_timeout, write=8.0, pool=2.0)
+        req_headers = dict(headers or {})
+        if json_body is not None and 'Content-Type' not in req_headers:
+            req_headers['Content-Type'] = 'application/json'
+        response = await self._send_with_refresh(
+            method,
+            target,
+            stream=stream,
+            timeout=timeout,
+            headers=req_headers,
+            json_body=json_body,
+            content=body,
+        )
+        if response is None:
+            return None
+        if response.status_code >= 500 or response.status_code == 401:
+            await response.aclose()
+            self._trip_cooldown()
+            return None
+        if stream and response.status_code == 200:
+            ctype = response.headers.get('content-type', '')
+            if 'text/event-stream' in ctype:
+                return await self._relay_stream_response(response)
+            content_bytes = await response.aread()
+            await response.aclose()
+            self._clear_cooldown()
+            return Response(
+                content_bytes,
+                status_code=response.status_code,
+                headers=self._safe_headers(response),
+                media_type=ctype.split(';', 1)[0].strip() or 'application/json',
+            )
+        content_bytes = response.content
+        ctype = response.headers.get('content-type', 'application/json').split(';', 1)[0].strip()
+        extra = self._safe_headers(response)
+        await response.aclose()
+        self._clear_cooldown()
+        return Response(content_bytes, status_code=response.status_code, headers=extra, media_type=ctype or 'application/json')
+
+    async def chat(self, payload: dict[str, Any]) -> Response | None:
+        if not self.enabled or self.in_cooldown() or payload.get('_local_only'):
+            return None
+        forward = {key: payload[key] for key in SAFE_CHAT_KEYS if key in payload}
+        if 'messages' not in forward:
+            return None
+        is_stream = bool(forward.get('stream'))
+        response = await self.resident_forward('POST', '/api/v1/resident/chat', json_body=forward, stream=is_stream)
+        if response is None or response.status_code != 200:
+            return None
+        return response
+
+    async def replay_resident_chat(self, payload: dict[str, Any]) -> tuple[bool, int]:
+        """Replay a queued offline resident chat submission to cloud idempotently."""
+        if not self.enabled or self.in_cooldown():
+            return False, 0
+        forward = {key: payload[key] for key in SAFE_CHAT_KEYS if key in payload}
+        forward['stream'] = False
+        timeout = httpx.Timeout(connect=self._connect_timeout, read=self._chat_timeout, write=8.0, pool=2.0)
+        response = await self._send_with_refresh(
+            'POST',
+            '/api/v1/resident/chat',
+            stream=False,
+            timeout=timeout,
+            headers={'Content-Type': 'application/json'},
+            json_body=forward,
+        )
+        if response is None:
+            return False, 0
+        code = response.status_code
+        await response.aclose()
+        if code in (200, 409):
+            self._clear_cooldown()
+            return True, code
+        if code >= 500:
+            self._trip_cooldown()
+        return False, code
 
     async def stream_voice(self, body_dict: dict[str, Any]) -> StreamingResponse | None:
         if not self.enabled or self.in_cooldown() or self._clock() < self._voice_cooldown_until:
@@ -320,14 +399,17 @@ class HybridCloudUpstream:
         self._clear_cooldown()
         return Response(content_bytes, status_code=200, media_type='application/json')
 
-    async def fetch_live_avatar_bundle(self) -> tuple[dict[str, Any], bytes] | None:
-        if not self.enabled or self._client is None:
+    async def fetch_live_presentation(self) -> dict[str, Any] | None:
+        if not self.enabled or self.in_cooldown():
             return None
-        timeout = httpx.Timeout(connect=self._connect_timeout, read=12.0, write=5.0, pool=2.0)
+        timeout = httpx.Timeout(connect=self._connect_timeout, read=8.0, write=5.0, pool=2.0)
         pres_resp = await self._send_with_refresh('GET', '/api/v1/resident/presentation', timeout=timeout)
-        if pres_resp is None or pres_resp.status_code != 200:
-            if pres_resp is not None:
-                await pres_resp.aclose()
+        if pres_resp is None:
+            return None
+        if pres_resp.status_code != 200:
+            await pres_resp.aclose()
+            if pres_resp.status_code >= 500:
+                self._trip_cooldown()
             return None
         try:
             pres = pres_resp.json()
@@ -335,13 +417,18 @@ class HybridCloudUpstream:
             await pres_resp.aclose()
             return None
         await pres_resp.aclose()
-        model_id = str(pres.get('airi', {}).get('stage_model', '')).strip()
-        if not CLOUD_MODEL_ID.fullmatch(model_id):
+        if not isinstance(pres, dict):
+            return None
+        self._clear_cooldown()
+        return pres
+
+    async def fetch_live_model_bytes(self, model_id: str) -> bytes | None:
+        if not self.enabled or not CLOUD_MODEL_ID.fullmatch(model_id):
             return None
         model_resp = await self._send_with_refresh(
             'GET',
             f'/api/v1/resident/airi-models/{model_id}',
-            timeout=httpx.Timeout(connect=self._connect_timeout, read=30.0, write=5.0, pool=2.0),
+            timeout=httpx.Timeout(connect=self._connect_timeout, read=45.0, write=5.0, pool=2.0),
         )
         if model_resp is None:
             return None
@@ -350,4 +437,89 @@ class HybridCloudUpstream:
             return None
         model_bytes = model_resp.content
         await model_resp.aclose()
+        return model_bytes
+
+    async def fetch_live_avatar_bundle(self) -> tuple[dict[str, Any], bytes] | None:
+        pres = await self.fetch_live_presentation()
+        if pres is None:
+            return None
+        model_id = str(pres.get('airi', {}).get('stage_model', '')).strip()
+        if not CLOUD_MODEL_ID.fullmatch(model_id):
+            return None
+        model_bytes = await self.fetch_live_model_bytes(model_id)
+        if model_bytes is None:
+            return None
         return pres, model_bytes
+
+    async def staff_login(self, password: str) -> dict[str, Any] | None:
+        """Validate a management password against the cloud platform."""
+        if not self.enabled or self._client is None or not password:
+            return None
+        try:
+            resp = await self._client.post(
+                '/api/v1/resident/access',
+                headers={**self._origin_headers(), 'Content-Type': 'application/json'},
+                json={'password': password},
+                timeout=httpx.Timeout(connect=self._connect_timeout, read=8.0, write=5.0, pool=2.0),
+            )
+        except (httpx.HTTPError, OSError):
+            return None
+        if resp.status_code == 401:
+            return {'denied': True}
+        if resp.status_code != 200:
+            return None
+        try:
+            data = resp.json()
+        except ValueError:
+            return None
+        if data.get('role') != 'staff' or not isinstance(data.get('token'), str):
+            return None
+        return data
+
+    async def staff_forward(
+        self,
+        cloud_token: str,
+        method: str,
+        path: str,
+        *,
+        query: str = '',
+        headers: dict[str, str] | None = None,
+        body: bytes = b'',
+    ) -> Response | None:
+        """Forward an authenticated staff workbench request to the cloud platform."""
+        if not self.enabled or self._client is None or not cloud_token:
+            return None
+        target = f'{path}?{query}' if query else path
+        req_headers = self._origin_headers(cloud_token)
+        if headers:
+            for key, value in headers.items():
+                if key.lower() in {'content-type', 'accept'}:
+                    req_headers[key] = value
+        try:
+            resp = await self._client.request(
+                method,
+                target,
+                headers=req_headers,
+                content=body if method not in ('GET', 'HEAD') else None,
+                timeout=httpx.Timeout(connect=self._connect_timeout, read=30.0, write=15.0, pool=2.0),
+            )
+        except (httpx.HTTPError, OSError):
+            self._trip_cooldown()
+            return None
+        if resp.status_code >= 502:
+            self._trip_cooldown()
+            return None
+        ctype = resp.headers.get('content-type', 'application/json').split(';', 1)[0].strip()
+        extra = self._safe_headers(resp)
+        if resp.status_code != 401:
+            self._clear_cooldown()
+        return Response(resp.content, status_code=resp.status_code, headers=extra, media_type=ctype or 'application/json')
+
+    async def staff_fetch_json(self, cloud_token: str, path: str) -> dict[str, Any] | list[Any] | None:
+        resp = await self.staff_forward(cloud_token, 'GET', path)
+        if resp is None or resp.status_code != 200:
+            return None
+        try:
+            return json.loads(resp.body.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            return None

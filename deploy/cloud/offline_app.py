@@ -24,6 +24,7 @@ from contextlib import ExitStack, asynccontextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request
@@ -32,8 +33,10 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
+from deploy.cloud.airi_runtime import AiriRuntime
+from deploy.cloud.avatar_api import RESIDENT as AVATAR_RESIDENT_PATH
 from deploy.cloud.avatar_api import AvatarWork, avatar_router
-from deploy.cloud.avatar_assets import AvatarAssets
+from deploy.cloud.avatar_assets import MODEL_ID, AvatarAssets, model_digest
 from deploy.cloud.avatar_assets import install as install_avatar_tables
 from deploy.cloud.bootstrap import CloudServices
 from deploy.cloud.deletion_ledger import DeletionLedger
@@ -45,7 +48,7 @@ from deploy.cloud.photo_api import PHOTO_PATH, photo_router
 from deploy.cloud.photo_store import PhotoStore
 from deploy.cloud.presentation import PUBLIC_PATH as PRESENTATION_PUBLIC_PATH
 from deploy.cloud.presentation import STAFF_PATH as PRESENTATION_STAFF_PATH
-from deploy.cloud.presentation import Presentation, PresentationEdit
+from deploy.cloud.presentation import AiriCharacter, AiriPreferences, Presentation, PresentationEdit
 from deploy.cloud.presentation import install as install_presentation_table
 from deploy.cloud.quota_api import QUOTA_PATH
 from deploy.cloud.reviewed_model_api import PATH as REVIEWED_MODELS_PATH
@@ -58,6 +61,7 @@ from deploy.cloud.site_access import PATH as ACCESS_PATH
 from deploy.cloud.site_access import AccessInput, SiteSessions, password_hash
 from deploy.cloud.staff_api import staff_path, staff_router
 from deploy.cloud.state_store import StateStore
+from deploy.cloud.sync_store import SyncStore
 from deploy.cloud.transcription_api import PATH as TRANSCRIPTION_PATH
 from deploy.cloud.transcription_api import CloudTranscriptionBodyLimit
 from deploy.cloud.voice_api import STREAM_PATHS, CloudSpeech, CloudVoiceBodyLimit
@@ -76,7 +80,7 @@ from edge_hub.local_operator import LOCAL_OPERATOR_TOKEN
 from edge_hub.resident_adapter import resident_adapter_router
 from edge_hub.resident_inference import social_opening
 from edge_hub.resident_models import GEMMA_MODEL
-from edge_hub.service_desk import ServiceDeskStore, service_desk_router
+from edge_hub.service_desk import ResidentChat, ServiceDeskStore, service_desk_router
 
 DEFAULT_STAFF_PASSWORD = 'neighbour'
 DEFAULT_CLOUD_ORIGIN = 'https://neighbour-yuenhk-live.onrender.com'
@@ -119,6 +123,7 @@ DEFAULT_OFFLINE_FAQ = {
 }
 HTML_INJECT_PATHS = frozenset({'/', '/cloud/resident', '/cloud/resident/', '/cloud/admin', '/cloud/robots'})
 _principal: ContextVar[Principal | None] = ContextVar('offline_verified_principal', default=None)
+_token_key: ContextVar[str | None] = ContextVar('offline_bearer_token_key', default=None)
 
 
 class _OfflineProfile:
@@ -363,10 +368,12 @@ class _LoopbackBoundary:
             return await reject(401, '本機工作階段已更新，請重新整理頁面。')
 
         identity = _principal.set(principal)
+        token_digest = _token_key.set(hashlib.sha256(token.encode('ascii')).hexdigest())
         try:
             with self.services.scope():
                 await self.app(scope, receive, send)
         finally:
+            _token_key.reset(token_digest)
             _principal.reset(identity)
 
 
@@ -399,7 +406,9 @@ def create_offline_platform(
     faq = _load_offline_faq(root, storage_dir)
     hardware_app = create_offline_agent(root)
     hybrid = HybridCloudUpstream(resolved_origin, transport=hybrid_transport)
+    sync_store = SyncStore(storage_dir / 'runtime/offline-sync.sqlite3')
     pid_file = storage_dir / 'server.pid'
+    cloud_staff_tokens: dict[str, str] = {}
 
     def current_principal():
         return _principal.get()
@@ -419,55 +428,226 @@ def create_offline_platform(
         )
 
     avatar_assets = AvatarAssets(model_connection)
-    synced_credits: dict[str, dict] = {}
-    avatar_sync_task: asyncio.Task | None = None
+    model_downloads: dict[str, asyncio.Task[bytes | None]] = {}
+    model_dl_lock = asyncio.Lock()
+    pres_sync_lock = asyncio.Lock()
+    flush_lock = asyncio.Lock()
+    last_pres_check = [0.0]
+    bg_tasks: set[asyncio.Task] = set()
+    sync_loop_task: asyncio.Task | None = None
 
-    async def _sync_live_avatar() -> None:
-        if not hybrid.enabled:
+    def _track_bg(coro) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        bg_tasks.add(task)
+        task.add_done_callback(bg_tasks.discard)
+        return task
+
+    def _persist_live_presentation(live_pres: dict) -> None:
+        current = presentation.current(refresh=True)
+        live_airi = live_pres.get('airi') or {}
+        model_id = str(live_airi.get('stage_model') or current['airi']['stage_model']).strip()
+        if model_id.startswith(('cloud-live2d-', 'cloud-vrm-', 'cloud-rigby-')) and avatar_assets.get(model_id) is None:
             return
+        raw_runtime = live_airi.get('runtime') or current['airi']['runtime']
         try:
-            bundle = await hybrid.fetch_live_avatar_bundle()
-            if bundle is None:
-                return
-            live_pres, model_bytes = bundle
-            live_airi = live_pres.get('airi', {})
-            model_id = str(live_airi.get('stage_model', '')).strip()
-            if not model_id:
-                return
-            credit = live_pres.get('model_credit')
-            model_name = (
-                str(credit.get('name')).strip()
-                if isinstance(credit, dict) and credit.get('name')
-                else model_id
-            )[:100]
-
-            def _apply() -> None:
-                current = presentation.current(refresh=True)
-                if current['revision'] != 1:
-                    return
-                if avatar_assets.get(model_id) is None:
-                    avatar_assets.put(model_id, model_name, model_bytes)
-                updated = {
-                    'name': current['name'],
-                    'greeting': current['greeting'],
-                    'background': current['background'],
-                    'persona': current['persona'],
-                    'robot_remote_url': current.get('robot_remote_url', ''),
-                    'airi': {**current['airi'], 'stage_model': model_id},
-                }
-                presentation.save(PresentationEdit(expected_revision=current['revision'], **updated))
-                if isinstance(credit, dict):
-                    synced_credits[model_id] = credit
-
-            await run_in_threadpool(_apply)
-        except asyncio.CancelledError:
-            raise
-        except (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error, HTTPException):
+            runtime_obj = AiriRuntime.model_validate(raw_runtime)
+        except (ValueError, TypeError):
+            runtime_obj = AiriRuntime.model_validate(current['airi']['runtime'])
+        raw_card = live_airi.get('card') or current['airi'].get('card')
+        card_obj = None
+        if isinstance(raw_card, dict):
+            try:
+                card_obj = AiriCharacter.model_validate(raw_card)
+            except (ValueError, TypeError):
+                card_obj = None
+        bg = live_pres.get('background', current['background'])
+        if bg not in ('mint', 'sky', 'warm'):
+            bg = current['background']
+        scene_bg = live_airi.get('scene_background', current['airi'].get('scene_background', 'none'))
+        if scene_bg not in ('none', 'builtin:cozy-tea-corner', 'builtin:cute-streaming-room'):
+            scene_bg = 'none'
+        try:
+            edit = PresentationEdit(
+                expected_revision=current['revision'],
+                name=str(live_pres.get('name') or current['name'])[:40],
+                greeting=str(live_pres.get('greeting') or current['greeting'])[:200],
+                persona=current['persona'],
+                background=bg,
+                robot_remote_url=current.get('robot_remote_url', ''),
+                airi=AiriPreferences(
+                    stage_model=model_id,
+                    scene_background=scene_bg,
+                    card=card_obj,
+                    runtime=runtime_obj,
+                ),
+            )
+            presentation.save(edit)
+            services.residents.runtime_settings = presentation.runtime
+        except (ValueError, TypeError, sqlite3.Error, HTTPException):
             return
+
+    async def _ensure_model_cached(model_id: str, model_name: str | None = None) -> bytes | None:
+        existing = await run_in_threadpool(avatar_assets.get, model_id)
+        if existing is not None:
+            return existing
+        if not hybrid.enabled or MODEL_ID.fullmatch(model_id) is None:
+            return None
+
+        async with model_dl_lock:
+            existing = await run_in_threadpool(avatar_assets.get, model_id)
+            if existing is not None:
+                return existing
+            task = model_downloads.get(model_id)
+            if task is None or task.done():
+                async def _download() -> bytes | None:
+                    raw = await hybrid.fetch_live_model_bytes(model_id)
+                    if raw is None:
+                        return None
+                    label = (model_name or model_id).strip()[:100] or model_id
+
+                    def _save() -> bytes:
+                        if avatar_assets.get(model_id) is None:
+                            avatar_assets.put(model_id, label, raw)
+                        cached_pres = sync_store.get_live_presentation()
+                        if cached_pres and str(cached_pres.get('airi', {}).get('stage_model', '')) == model_id:
+                            _persist_live_presentation(cached_pres)
+                        return raw
+
+                    try:
+                        return await run_in_threadpool(_save)
+                    except (ValueError, OSError, sqlite3.Error):
+                        return raw
+
+                task = asyncio.create_task(_download())
+                model_downloads[model_id] = task
+
+        try:
+            return await asyncio.shield(task)
+        except (asyncio.CancelledError, OSError, ValueError, RuntimeError):
+            return None
+
+    async def _sync_live_presentation(force: bool = False) -> dict | None:
+        if not hybrid.enabled or hybrid.in_cooldown():
+            return None
+        now = time.monotonic()
+        if not force and now - last_pres_check[0] < 25.0 and sync_store.has_synced_presentation():
+            return sync_store.get_live_presentation()
+        async with pres_sync_lock:
+            now = time.monotonic()
+            if not force and now - last_pres_check[0] < 25.0 and sync_store.has_synced_presentation():
+                return sync_store.get_live_presentation()
+            live_pres = await hybrid.fetch_live_presentation()
+            last_pres_check[0] = time.monotonic()
+            if live_pres is None:
+                return None
+            await run_in_threadpool(sync_store.save_live_presentation, live_pres)
+            model_id = str(live_pres.get('airi', {}).get('stage_model', '')).strip()
+            credit = live_pres.get('model_credit')
+            model_name = str(credit.get('name')) if isinstance(credit, dict) and credit.get('name') else model_id
+            if model_id.startswith(('cloud-vrm-', 'cloud-live2d-', 'cloud-rigby-')):
+                cached = await run_in_threadpool(avatar_assets.get, model_id)
+                if cached is None:
+                    _track_bg(_ensure_model_cached(model_id, model_name))
+                else:
+                    await run_in_threadpool(_persist_live_presentation, live_pres)
+            else:
+                await run_in_threadpool(_persist_live_presentation, live_pres)
+            return live_pres
+
+    async def _flush_pending_offline_cases(force: bool = False) -> int:
+        if not hybrid.enabled:
+            return 0
+        if force:
+            hybrid.reset_cooldown()
+        elif hybrid.in_cooldown():
+            return 0
+        async with flush_lock:
+            pending = await run_in_threadpool(sync_store.list_pending)
+            if not pending:
+                return 0
+            synced_count = 0
+            for item in pending:
+                if hybrid.in_cooldown():
+                    break
+                ok, code = await hybrid.replay_resident_chat(item['payload'])
+                if ok:
+                    await run_in_threadpool(sync_store.mark_synced, item['submission_id'])
+                    synced_count += 1
+                else:
+                    await run_in_threadpool(sync_store.record_error, item['submission_id'], f'http_{code}')
+                    if code == 0 or code >= 500:
+                        break
+            return synced_count
+
+    def _mirror_knowledge_to_local(items: list[dict]) -> None:
+        sync_store.save_mirror('knowledge', {'items': items})
+        with services.estate.lock, services.estate.db:
+            now = int(time.time() * 1000)
+            for row in items:
+                kid = str(row.get('id') or '').strip()
+                if not re.fullmatch(r'[a-f0-9]{32}', kid):
+                    continue
+                services.estate.db.execute(
+                    'INSERT INTO estate_knowledge VALUES (?,?,?,?,?,?,?) '
+                    'ON CONFLICT(id) DO UPDATE SET title=excluded.title,keywords=excluded.keywords,'
+                    'answer=excluded.answer,enabled=excluded.enabled,revision=excluded.revision,updated_ms=excluded.updated_ms',
+                    (
+                        kid,
+                        str(row.get('title') or '')[:120],
+                        json.dumps(row.get('keywords') or [], ensure_ascii=True),
+                        str(row.get('answer') or '')[:4000],
+                        int(bool(row.get('enabled', True))),
+                        int(row.get('revision') or 1),
+                        int(row.get('updated_ms') or now),
+                    ),
+                )
+            services.estate._facts_version = None
+
+    def _merge_requests_with_mirror(local_payload: dict, mirror_payload: dict | None) -> dict:
+        local_items = list(local_payload.get('items') or [])
+        pending_ids = {item['submission_id'] for item in sync_store.list_pending(200)}
+        seen_ids: set[str] = set()
+        seen_subs: set[str] = set()
+        merged: list[dict] = []
+        for item in local_items:
+            cid = str(item.get('id') or '')
+            if cid:
+                seen_ids.add(cid)
+            sub_id = str(item.get('submission_id') or '')
+            if sub_id:
+                seen_subs.add(sub_id)
+            enriched = dict(item)
+            if sub_id in pending_ids:
+                enriched['sync_pending'] = True
+            merged.append(enriched)
+        for item in (mirror_payload or {}).get('items') or []:
+            cid = str(item.get('id') or '')
+            sub_id = str(item.get('submission_id') or '')
+            if (cid and cid in seen_ids) or (sub_id and sub_id in seen_subs):
+                continue
+            merged.append(item)
+        merged.sort(key=lambda r: int(r.get('updated_at_ms') or r.get('created_at_ms') or 0), reverse=True)
+        out = dict(local_payload)
+        out['items'] = merged
+        out['total'] = max(int(local_payload.get('total') or 0), len(merged))
+        return out
+
+    async def _background_sync_loop() -> None:
+        while app.state.started:
+            with suppress(asyncio.CancelledError):
+                await asyncio.sleep(20.0)
+                if not app.state.started:
+                    break
+                if hybrid.enabled:
+                    try:
+                        await _flush_pending_offline_cases()
+                        await _sync_live_presentation(force=False)
+                    except (OSError, ValueError, TypeError, sqlite3.Error, RuntimeError):
+                        pass
 
     @asynccontextmanager
     async def lifespan(app):
-        nonlocal avatar_sync_task
+        nonlocal sync_loop_task
         app.state.robot_transport_client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=hardware_app),
             base_url='http://127.0.0.1:8000',
@@ -477,21 +657,28 @@ def create_offline_platform(
             pid_file.write_text(str(os.getpid()), encoding='ascii')
         app.state.started = True
         if hybrid.enabled:
-            avatar_sync_task = asyncio.create_task(_sync_live_avatar())
+            _track_bg(_sync_live_presentation(force=False))
+            sync_loop_task = asyncio.create_task(_background_sync_loop())
         try:
             yield
         finally:
             app.state.started = False
-            if avatar_sync_task is not None and not avatar_sync_task.done():
-                avatar_sync_task.cancel()
-                with suppress(asyncio.CancelledError, Exception):
-                    await avatar_sync_task
+            if sync_loop_task is not None and not sync_loop_task.done():
+                sync_loop_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await sync_loop_task
+            for task in list(bg_tasks) + list(model_downloads.values()):
+                if not task.done():
+                    task.cancel()
+                with suppress(asyncio.CancelledError, OSError, ValueError, RuntimeError):
+                    await task
             with suppress(OSError):
                 pid_file.unlink(missing_ok=True)
             await hybrid.aclose()
             await app.state.robot_transport_client.aclose()
             hardware_app.state.broker.close()
             await app.state.avatar_work.close()
+            sync_store.close()
             site_access.close()
             services.close()
 
@@ -502,9 +689,61 @@ def create_offline_platform(
     app.state.reviewed_models = ReviewedModelImporter()
     app.state.offline_password_hint = password
     app.state.hybrid = hybrid
+    app.state.sync_store = sync_store
+
+    @app.get(AVATAR_RESIDENT_PATH + '/{identity}')
+    async def download_avatar_with_cloud_cache(identity: str):
+        principal = current_principal()
+        if principal is None:
+            raise HTTPException(401, '需要平台登入狀態。')
+        if MODEL_ID.fullmatch(identity) is None:
+            raise HTTPException(404, '模型不存在。')
+        content = await run_in_threadpool(avatar_assets.get, identity)
+        if content is None and hybrid.enabled:
+            live_pres = await run_in_threadpool(sync_store.get_live_presentation)
+            credit = (live_pres or {}).get('model_credit') or {}
+            model_name = str(credit.get('name') or identity)
+            content = await _ensure_model_cached(identity, model_name)
+        if content is None:
+            raise HTTPException(404, '模型不存在。')
+        vrm = identity.startswith('cloud-vrm-')
+        return Response(
+            content,
+            media_type='model/gltf-binary' if vrm else 'application/zip',
+            headers={
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+                'Content-Disposition': 'attachment; filename="model.vrm"' if vrm else 'attachment; filename="model.zip"',
+                'X-Model-SHA256': model_digest(identity),
+            },
+        )
 
     app.include_router(avatar_router(avatar_assets, presentation, require_staff, current_principal, app.state.avatar_work))
     app.include_router(reviewed_model_router(require_staff, app.state.reviewed_models, app.state.avatar_work))
+
+    @app.get('/api/v1/service-desk/sync-status')
+    def sync_status():
+        require_staff()
+        token_key = _token_key.get()
+        live = sync_store.get_live_presentation()
+        return {
+            'hybrid_cloud': hybrid.enabled,
+            'cloud_cooling_down': hybrid.in_cooldown(),
+            'cloud_staff_session': bool(token_key and token_key in cloud_staff_tokens),
+            'pending_sync_count': sync_store.pending_count(),
+            'synced_live_model': (live or {}).get('airi', {}).get('stage_model', ''),
+        }
+
+    @app.post('/api/v1/service-desk/sync-now')
+    async def sync_now():
+        require_staff()
+        flushed = await _flush_pending_offline_cases(force=True)
+        live = await _sync_live_presentation(force=True)
+        return {
+            'flushed': flushed,
+            'pending_sync_count': sync_store.pending_count(),
+            'synced_live_model': (live or {}).get('airi', {}).get('stage_model', ''),
+        }
 
     @app.post('/api/v1/service-desk/model-gallery/catalogue/check')
     def offline_catalogue_check():
@@ -514,13 +753,33 @@ def create_offline_platform(
     @app.get('/api/v1/service-desk/airi-services')
     def airi_services():
         require_staff()
-        return {'configured': {'gemma': False, 'azure_voice': False, 'whisper': False, 'tavily': False}, 'offline': True}
+        return {
+            'configured': {
+                'gemma': hybrid.enabled,
+                'azure_voice': hybrid.enabled,
+                'whisper': hybrid.enabled,
+                'tavily': hybrid.enabled,
+            },
+            'offline': not hybrid.enabled,
+            'hybrid': hybrid.enabled,
+        }
 
     @app.get(PRESENTATION_PUBLIC_PATH)
-    def resident_presentation():
+    async def resident_presentation():
+        cached = await run_in_threadpool(sync_store.get_live_presentation)
+        if cached is None and hybrid.enabled and not hybrid.in_cooldown():
+            fetched = await _sync_live_presentation(force=True)
+            if fetched is not None:
+                cached = fetched
+        elif hybrid.enabled and not hybrid.in_cooldown():
+            _track_bg(_sync_live_presentation(force=False))
+
+        if cached is not None:
+            return cached
+
         value = presentation.public()
         stage_model = value['airi']['stage_model']
-        credit = app.state.reviewed_models.credit(stage_model) or synced_credits.get(stage_model)
+        credit = app.state.reviewed_models.credit(stage_model)
         if credit:
             value['model_credit'] = credit
         return value
@@ -533,13 +792,36 @@ def create_offline_platform(
     @app.put(PRESENTATION_STAFF_PATH)
     def save_presentation(payload: PresentationEdit):
         require_staff()
-        return presentation.save(payload)
+        saved = presentation.save(payload)
+        services.residents.runtime_settings = presentation.runtime
+        sync_store.save_live_presentation(presentation.public())
+        return saved
 
     @app.post(ACCESS_PATH)
     async def site_login(payload: AccessInput):
-        result = await run_in_threadpool(
-            site_access.resident if payload.password is None else lambda: site_access.login(payload.password)
-        )
+        if payload.password is None:
+            result = await run_in_threadpool(site_access.resident)
+            return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+        cloud_auth = None
+        if hybrid.enabled:
+            cloud_auth = await hybrid.staff_login(payload.password)
+
+        if isinstance(cloud_auth, dict) and cloud_auth.get('role') == 'staff':
+            def _issue_bound_staff() -> dict:
+                with site_access.lock:
+                    local_res = site_access._issue('staff')
+                digest = hashlib.sha256(local_res['token'].encode('ascii')).hexdigest()
+                cloud_staff_tokens[digest] = cloud_auth['token']
+                return local_res
+
+            result = await run_in_threadpool(_issue_bound_staff)
+            result['cloud_synced'] = True
+            _track_bg(_flush_pending_offline_cases())
+            return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+        result = await run_in_threadpool(lambda: site_access.login(payload.password))
+        result['cloud_synced'] = False
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
     app.include_router(timing_router(resident_request=verified_resident_request, timings=app.state.browser_timings))
@@ -564,6 +846,7 @@ def create_offline_platform(
 
     @app.get('/health')
     def health():
+        live = sync_store.get_live_presentation()
         return JSONResponse(
             {
                 'status': 'ready',
@@ -572,6 +855,8 @@ def create_offline_platform(
                 'offline': True,
                 'hybrid_cloud': hybrid.enabled,
                 'cloud_cooling_down': hybrid.in_cooldown(),
+                'pending_sync_count': sync_store.pending_count(),
+                'synced_live_model': (live or {}).get('airi', {}).get('stage_model', ''),
             },
             status_code=200 if app.state.started and not services.closed else 503,
         )
@@ -581,7 +866,14 @@ def create_offline_platform(
         principal = current_principal()
         if principal is None:
             raise HTTPException(401)
-        return {'authenticated': True, 'role': principal.role, 'storage_acceptance': False, 'offline': True}
+        token_key = _token_key.get()
+        return {
+            'authenticated': True,
+            'role': principal.role,
+            'storage_acceptance': False,
+            'offline': True,
+            'cloud_synced_staff': bool(token_key and token_key in cloud_staff_tokens),
+        }
 
     @app.get('/api/v1/resident/readiness')
     async def resident_readiness():
@@ -606,14 +898,14 @@ def create_offline_platform(
             'rows': [
                 {
                     'id': 'offline-local',
-                    'platform': '本機離線服務',
+                    'platform': '本機離線／混合服務',
                     'service': '廣東話常見問答與個案接案',
                     'active': True,
                     'status': {'state': 'ready', 'blocked': False, 'automatic_paid_upgrade': False},
-                    'guard': {'status': 'ok', 'percent': 100, 'period': '本機無限額度，不使用雲端免費額度', 'counters': []},
-                    'allocation': '離線運行中（不使用 Cloudflare / Azure 雲端額度）。',
+                    'guard': {'status': 'ok', 'percent': 100, 'period': '斷網時以本機運行；有網可同步線上平台', 'counters': []},
+                    'allocation': '支援斷網降級與連線後自動補同步。',
                     'purpose': '於無網或慢網環境維持居民諮詢、報修接案、管理工作台及直連機器人運作。',
-                    'reset_label': '資料全部保存於本機 .runtime/offline-platform。',
+                    'reset_label': '本機快取及待補送資料保存於本機資料夾。',
                 }
             ],
         }
@@ -638,7 +930,81 @@ def create_offline_platform(
         resident_request=verified_resident_request, delivery_scope='local_staff_workbench_only',
         resident_persona=presentation.prompt,
     )
-    include_selected(app, desk, ('/api/v1/resident/', '/api/v1/service-desk/'))
+    desk_endpoints = {
+        (next(iter(r.methods)), r.path): r.endpoint
+        for r in desk.routes
+        if hasattr(r, 'methods') and hasattr(r, 'path') and r.methods
+    }
+    local_search_settings = desk_endpoints[('GET', '/api/v1/resident/search-settings')]
+    local_search = desk_endpoints[('POST', '/api/v1/resident/search')]
+    local_chat = desk_endpoints[('POST', '/api/v1/resident/chat')]
+
+    @app.get('/api/v1/resident/search-settings')
+    async def resident_search_settings(request: Request):
+        if not verified_resident_request(request):
+            raise HTTPException(403)
+        if hybrid.enabled and not hybrid.in_cooldown():
+            upstream = await hybrid.resident_forward('GET', '/api/v1/resident/search-settings')
+            if upstream is not None:
+                return upstream
+        return await run_in_threadpool(local_search_settings, request)
+
+    @app.post('/api/v1/resident/search')
+    async def resident_search(payload: dict, request: Request):
+        if not verified_resident_request(request):
+            raise HTTPException(403)
+        if hybrid.enabled and not hybrid.in_cooldown():
+            upstream = await hybrid.resident_forward('POST', '/api/v1/resident/search', json_body=payload)
+            if upstream is not None:
+                return upstream
+        return await local_search(payload, request)
+
+    @app.post('/api/v1/resident/chat')
+    async def resident_chat_proxy(body: ResidentChat, request: Request):
+        if not verified_resident_request(request):
+            raise HTTPException(403, '請使用本機屋苑服務台。')
+        payload_dict = body.model_dump(exclude_none=True)
+        local_only = bool(body.profile) and not body.native_settings
+        if hybrid.enabled and not hybrid.in_cooldown() and not local_only:
+            upstream = await hybrid.resident_forward(
+                'POST',
+                '/api/v1/resident/chat',
+                json_body=payload_dict,
+                stream=body.stream,
+            )
+            if upstream is not None:
+                if sync_store.pending_count() > 0:
+                    _track_bg(_flush_pending_offline_cases())
+                return upstream
+
+        # Offline fallback: run local service desk and queue any newly created/updated case for later cloud sync.
+        def _snapshot_case_state() -> tuple[int, int]:
+            row = services.cases.db.execute(
+                'SELECT COUNT(*), COALESCE(MAX(updated_at_ms), 0) FROM service_cases'
+            ).fetchone()
+            return (int(row[0]), int(row[1]))
+
+        before_count, before_max_ts = await run_in_threadpool(_snapshot_case_state)
+        local_response = await local_chat(body, request)
+        if not local_only and hybrid.enabled:
+            after_count, after_max_ts = await run_in_threadpool(_snapshot_case_state)
+            if after_count > before_count or after_max_ts > before_max_ts:
+                row = await run_in_threadpool(
+                    lambda: services.cases.db.execute(
+                        'SELECT submission_id FROM service_cases ORDER BY updated_at_ms DESC LIMIT 1'
+                    ).fetchone()
+                )
+                sub_key = body.submission_id or (row[0] if row else uuid4().hex)
+                await run_in_threadpool(
+                    sync_store.enqueue_pending_chat,
+                    sub_key,
+                    body.session_id or '',
+                    payload_dict,
+                )
+        local_response.headers['X-Neighbour-Sync-Mode'] = 'offline-local'
+        return local_response
+
+    include_selected(app, desk, ('/api/v1/service-desk/',))
     app.include_router(resident_adapter_router(resident_request=verified_resident_request, completion=offline_completion))
     include_selected(app, estate_router(services.estate, require_staff),
                      ('/api/v1/service-desk/knowledge', '/api/v1/service-desk/resident-memories'))
@@ -709,26 +1075,96 @@ def create_offline_platform(
 
     @app.middleware('http')
     async def audit_and_headers(request: Request, call_next):
+        req_path = request.url.path
         private = (
-            private_staff_path(request.url.path, request.method)
-            or request.url.path.startswith('/api/v1/service-desk/vroid/')
-            or request.url.path.startswith(REVIEWED_MODELS_PATH)
-            or request.url.path in ('/api/v1/events.csv', QUOTA_PATH, PRESENTATION_STAFF_PATH)
-            or staff_path(request.url.path)
+            private_staff_path(req_path, request.method)
+            or req_path.startswith(('/api/v1/service-desk/vroid/', REVIEWED_MODELS_PATH))
+            or req_path in ('/api/v1/events.csv', QUOTA_PATH, PRESENTATION_STAFF_PATH)
+            or staff_path(req_path)
         )
         identity = None
         if private:
             role = current_principal().role if current_principal() else 'anonymous'
-            identity = await run_in_threadpool(services.journal.begin, request.method, request.url.path, 'offline_' + role)
+            identity = await run_in_threadpool(services.journal.begin, request.method, req_path, 'offline_' + role)
+
+        response: Response | None = None
         try:
-            response = await call_next(request)
+            is_cloud_staff_scope = (
+                (req_path.startswith('/api/v1/service-desk/') or req_path == '/api/v1/events.csv' or PHOTO_PATH.fullmatch(req_path))
+                and not req_path.startswith('/api/v1/service-desk/sync-')
+                and not req_path.startswith(ROBOT_PREFIX)
+            )
+            token_key = _token_key.get()
+            cloud_tok = cloud_staff_tokens.get(token_key) if token_key else None
+
+            if is_cloud_staff_scope and cloud_tok and hybrid.enabled:
+                if req_path == '/api/v1/service-desk/requests' and request.method == 'GET' and sync_store.pending_count() > 0:
+                    await _flush_pending_offline_cases()
+                req_body = await request.body() if request.method not in ('GET', 'HEAD') else b''
+                upstream = await hybrid.staff_forward(
+                    cloud_tok,
+                    request.method,
+                    req_path,
+                    query=request.url.query,
+                    headers=dict(request.headers),
+                    body=req_body,
+                )
+                if upstream is not None:
+                    if upstream.status_code == 401:
+                        cloud_staff_tokens.pop(token_key, None)
+                        response = upstream
+                    else:
+                        if request.method == 'GET' and upstream.status_code == 200:
+                            try:
+                                parsed = json.loads(upstream.body.decode('utf-8'))
+                            except (UnicodeDecodeError, ValueError):
+                                parsed = None
+                            if parsed is not None:
+                                if req_path == '/api/v1/service-desk/requests':
+                                    await run_in_threadpool(sync_store.save_mirror, 'requests', parsed)
+                                elif req_path == '/api/v1/service-desk/summary':
+                                    await run_in_threadpool(sync_store.save_mirror, 'summary', parsed)
+                                elif req_path == '/api/v1/service-desk/knowledge':
+                                    await run_in_threadpool(_mirror_knowledge_to_local, parsed.get('items') or [])
+                                elif req_path == PRESENTATION_STAFF_PATH:
+                                    await run_in_threadpool(sync_store.save_mirror, 'staff_presentation', parsed)
+                        elif req_path == PRESENTATION_STAFF_PATH and request.method == 'PUT' and upstream.status_code == 200:
+                            _track_bg(_sync_live_presentation(force=True))
+                        response = upstream
+                elif request.method not in ('GET', 'HEAD'):
+                    response = JSONResponse(
+                        {'detail': '目前未能連接網上平台，為免資料不一致，這次修改未套用；請恢復網絡後重試。'},
+                        status_code=503,
+                    )
+
+            if response is None:
+                response = await call_next(request)
+                if req_path == '/api/v1/service-desk/requests' and request.method == 'GET' and response.status_code == 200:
+                    mirror = await run_in_threadpool(sync_store.get_mirror, 'requests')
+                    if isinstance(mirror, dict) and mirror.get('items'):
+                        chunks = [chunk async for chunk in response.body_iterator]
+                        try:
+                            local_data = json.loads(b''.join(chunks).decode('utf-8'))
+                        except (UnicodeDecodeError, ValueError):
+                            local_data = None
+                        if isinstance(local_data, dict):
+                            merged = await run_in_threadpool(_merge_requests_with_mirror, local_data, mirror)
+                            response = JSONResponse(merged, status_code=200)
+                            response.headers['X-Neighbour-Sync-Mode'] = 'offline-mirror'
+                        else:
+                            response = Response(b''.join(chunks), status_code=200, headers=dict(response.headers), media_type=response.media_type)
+                elif req_path == '/api/v1/service-desk/summary' and request.method == 'GET' and response.status_code == 200 and cloud_tok:
+                    mirror_sum = await run_in_threadpool(sync_store.get_mirror, 'summary')
+                    if isinstance(mirror_sum, dict):
+                        response = JSONResponse(mirror_sum, status_code=200)
+                        response.headers['X-Neighbour-Sync-Mode'] = 'offline-mirror'
         except BaseException:
             if identity is not None:
                 await run_in_threadpool(services.journal.finish, identity, 500)
             raise
         if identity is not None:
             await run_in_threadpool(services.journal.finish, identity, response.status_code)
-        if request.url.path != '/health':
+        if req_path != '/health':
             response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         return response

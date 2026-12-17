@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import struct
@@ -8,6 +9,7 @@ import httpx
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from deploy.cloud.avatar_vrm import REQUIRED_BONES
 from deploy.cloud.hybrid_upstream import HybridCloudUpstream
 from deploy.cloud.offline_app import create_offline_platform
 from tools.generate_avatar_icon import extract_vrm_thumbnail, render_head_icon_ico
@@ -312,3 +314,247 @@ def test_windows_installer_files_and_manual_workflow():
     ps1 = (ROOT / 'tools/installer/build-windows-exe.ps1').read_text(encoding='utf-8')
     assert '"airi_overlay"' in ps1
     assert 'create_offline_platform' in ps1
+
+
+def _synthetic_vrm() -> tuple[str, bytes]:
+    image = io.BytesIO()
+    Image.new('RGB', (8, 8), 'teal').save(image, format='PNG')
+    binary = image.getvalue()
+    bones = sorted(REQUIRED_BONES)
+    doc = {
+        'asset': {'version': '2.0'},
+        'buffers': [{'byteLength': len(binary)}],
+        'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': len(binary)}],
+        'images': [{'bufferView': 0, 'mimeType': 'image/png'}],
+        'meshes': [{'primitives': []}],
+        'nodes': [{'name': name} for name in bones],
+        'extensions': {
+            'VRM': {
+                'meta': {'author': 'Sync Test', 'licenseName': 'CC0'},
+                'humanoid': {'humanBones': [{'bone': name, 'node': index} for index, name in enumerate(bones)]},
+            }
+        },
+    }
+    encoded = json.dumps(doc).encode('utf-8')
+    encoded += b' ' * (-len(encoded) % 4)
+    binary += b'\x00' * (-len(binary) % 4)
+    raw = (
+        struct.pack('<4sII', b'glTF', 2, 28 + len(encoded) + len(binary))
+        + struct.pack('<II', len(encoded), 0x4E4F534A)
+        + encoded
+        + struct.pack('<II', len(binary), 0x004E4942)
+        + binary
+    )
+    return 'cloud-vrm-' + hashlib.sha256(raw).hexdigest(), raw
+
+
+def test_full_cloud_sync_avatar_cases_and_staff_mirror(tmp_path):
+    model_id, vrm_bytes = _synthetic_vrm()
+    cloud_state = {
+        'up': True,
+        'replayed': [],
+        'cloud_cases': [
+            {
+                'id': 'c' * 32,
+                'submission_id': 'c' * 32,
+                'kind': 'water',
+                'location': '三樓大堂',
+                'message': '雲端原有報修單',
+                'contact': '',
+                'status': 'new',
+                'revision': 1,
+                'created_at_ms': 1700000000000,
+                'updated_at_ms': 1700000000000,
+                'assignee': '',
+                'note': '',
+                'due_at_ms': 0,
+                'case_number': 1,
+                'team': '工程組',
+                'unit': '',
+            }
+        ],
+        'cloud_knowledge': [
+            {
+                'id': 'd' * 32,
+                'title': '線上會所開放時間',
+                'keywords': ['會所', '開放時間', '幾點'],
+                'answer': '線上同步知識：會所每日 08:00–22:00 開放。',
+                'enabled': True,
+                'revision': 1,
+                'updated_ms': 1700000001000,
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if not cloud_state['up']:
+            raise httpx.ConnectError('offline simulated', request=request)
+        if request.url.path == '/api/v1/resident/access':
+            body = json.loads(request.content.decode('utf-8') or '{}')
+            if 'password' in body:
+                if body['password'] == 'cloud-master-pw':
+                    return httpx.Response(
+                        200,
+                        json={'token': 'cloud-staff-tok', 'expires_at_ms': int(time.time() * 1000) + 600_000, 'role': 'staff'},
+                    )
+                return httpx.Response(401, json={'detail': 'wrong'})
+            return httpx.Response(
+                200,
+                json={'token': 'cloud-res-tok', 'expires_at_ms': int(time.time() * 1000) + 600_000, 'role': 'resident'},
+            )
+        if request.url.path == '/api/v1/resident/presentation':
+            return httpx.Response(
+                200,
+                json={
+                    'name': '鄰伴雲端版',
+                    'greeting': '雲端即時問候語',
+                    'background': 'sky',
+                    'airi': {
+                        'stage_model': model_id,
+                        'scene_background': 'none',
+                        'runtime': {'hearing': {'microphone_enabled': False}},
+                    },
+                    'model_credit': {'name': 'Cloud Miku', 'author': 'Coatie', 'source': 'https://example.test'},
+                },
+            )
+        if request.url.path == f'/api/v1/resident/airi-models/{model_id}':
+            return httpx.Response(200, content=vrm_bytes, headers={'Content-Type': 'model/gltf-binary'})
+        if request.url.path == '/api/v1/resident/chat':
+            body = json.loads(request.content.decode('utf-8'))
+            sub_id = body.get('submission_id', '')
+            if sub_id:
+                cloud_state['replayed'].append(sub_id)
+                if not any(item['submission_id'] == sub_id for item in cloud_state['cloud_cases']):
+                    cloud_state['cloud_cases'].append({
+                        'id': sub_id,
+                        'submission_id': sub_id,
+                        'kind': 'water',
+                        'location': '一樓一室',
+                        'message': body['messages'][-1]['content'],
+                        'contact': '',
+                        'status': 'new',
+                        'revision': 1,
+                        'created_at_ms': 1700000002000,
+                        'updated_at_ms': 1700000002000,
+                        'assignee': '',
+                        'note': '',
+                        'due_at_ms': 0,
+                        'case_number': len(cloud_state['cloud_cases']) + 1,
+                        'team': '工程組',
+                        'unit': '一樓一室',
+                    })
+            return httpx.Response(200, json={'choices': [{'message': {'role': 'assistant', 'content': '已同步雲端回覆'}}]})
+        if request.url.path == '/api/v1/service-desk/requests':
+            auth = request.headers.get('authorization', '')
+            assert auth == 'Bearer cloud-staff-tok'
+            return httpx.Response(200, json={'items': cloud_state['cloud_cases'], 'total': len(cloud_state['cloud_cases'])})
+        if request.url.path == '/api/v1/service-desk/knowledge':
+            assert request.headers.get('authorization', '') == 'Bearer cloud-staff-tok'
+            return httpx.Response(200, json={'items': cloud_state['cloud_knowledge']})
+        if request.url.path.startswith('/api/v1/service-desk/requests/') and request.method == 'PATCH':
+            assert request.headers.get('authorization', '') == 'Bearer cloud-staff-tok'
+            return httpx.Response(200, json={'updated': True})
+        return httpx.Response(404)
+
+    storage = tmp_path / 'platform-data'
+    app = create_offline_platform(
+        ROOT,
+        storage_root=storage,
+        staff_password='test-staff-pass',
+        cloud_origin='https://cloud.example.test',
+        hybrid_transport=httpx.MockTransport(handler),
+    )
+
+    with TestClient(app, base_url=ORIGIN, client=('127.0.0.1', 50000)) as client:
+        res_tok = client.post('/api/v1/resident/access', headers={'Origin': ORIGIN}, json={}).json()['token']
+        res_h = {'Origin': ORIGIN, 'Authorization': 'Bearer ' + res_tok}
+
+        # 1. Presentation immediately reflects cloud stage_model (never flashes fallback Hiyori)
+        pres = client.get('/api/v1/resident/presentation', headers=res_h)
+        assert pres.status_code == 200
+        assert pres.json()['airi']['stage_model'] == model_id
+        assert pres.json()['greeting'] == '雲端即時問候語'
+
+        # 2. Model binary downloads from cloud on first request and caches locally
+        dl = client.get(f'/api/v1/resident/airi-models/{model_id}', headers=res_h)
+        assert dl.status_code == 200
+        assert dl.content == vrm_bytes
+
+        # 3. Cloud staff login forwards requests & mirrors cloud cases + knowledge locally
+        staff_login = client.post('/api/v1/resident/access', headers={'Origin': ORIGIN}, json={'password': 'cloud-master-pw'})
+        assert staff_login.status_code == 200
+        assert staff_login.json()['cloud_synced'] is True
+        staff_h = {'Origin': ORIGIN, 'Authorization': 'Bearer ' + staff_login.json()['token']}
+
+        req_list = client.get('/api/v1/service-desk/requests', headers=staff_h)
+        assert req_list.status_code == 200
+        assert any('雲端原有報修單' in item['message'] for item in req_list.json()['items'])
+
+        k_list = client.get('/api/v1/service-desk/knowledge', headers=staff_h)
+        assert k_list.status_code == 200
+        assert any('線上會所開放時間' in item['title'] for item in k_list.json()['items'])
+
+        # 4. Drop network -> resident uses mirrored cloud knowledge & offline repair queues for sync
+        cloud_state['up'] = False
+        kb_offline = client.post(
+            '/api/v1/resident/chat',
+            headers=res_h,
+            json={'messages': [{'role': 'user', 'content': '會所幾點開放時間？'}]},
+        )
+        assert kb_offline.status_code == 200
+        assert '22:00' in kb_offline.text
+
+        offline_sub = 'e' * 32
+        offline_repair = client.post(
+            '/api/v1/resident/chat',
+            headers=res_h,
+            json={
+                'submission_id': offline_sub,
+                'session_id': 'f' * 32,
+                'messages': [{'role': 'user', 'content': '我屋企廚房水喉漏水，一樓一室'}],
+            },
+        )
+        assert offline_repair.status_code == 200
+        assert '管理工作台' in offline_repair.text
+        assert client.get('/health').json()['pending_sync_count'] == 1
+
+        # Offline staff read merges mirrored cloud cases + newly queued offline case; offline cloud mutation returns 503
+        merged_req = client.get('/api/v1/service-desk/requests', headers=staff_h)
+        assert merged_req.status_code == 200
+        assert merged_req.headers.get('x-neighbour-sync-mode') == 'offline-mirror'
+        msgs = [item['message'] for item in merged_req.json()['items']]
+        assert any('雲端原有報修單' in m for m in msgs)
+        assert any('水喉' in m for m in msgs)
+
+        blocked_write = client.patch(
+            '/api/v1/service-desk/requests/' + ('c' * 32),
+            headers=staff_h,
+            json={'status': 'acknowledged', 'expected_revision': 1},
+        )
+        assert blocked_write.status_code == 503
+
+        # Local EP robot relay still works while cloud staff token is offline
+        assert client.get('/api/v1/robot/ep/fleet', headers=staff_h).status_code == 200
+
+        # 5. Network returns -> manual/background sync flushes offline case up to cloud cleanly
+        cloud_state['up'] = True
+        sync_res = client.post('/api/v1/service-desk/sync-now', headers=staff_h)
+        assert sync_res.status_code == 200
+        assert sync_res.json()['flushed'] == 1
+        assert sync_res.json()['pending_sync_count'] == 0
+        assert offline_sub in cloud_state['replayed']
+
+    # 6. Restart completely offline -> synced Miku/cloud VRM & model_credit still persist from local cache!
+    app_offline_restart = create_offline_platform(
+        ROOT,
+        storage_root=storage,
+        staff_password='test-staff-pass',
+        cloud_origin='',
+    )
+    with TestClient(app_offline_restart, base_url=ORIGIN, client=('127.0.0.1', 50000)) as client2:
+        tok2 = client2.post('/api/v1/resident/access', headers={'Origin': ORIGIN}, json={}).json()['token']
+        h2 = {'Origin': ORIGIN, 'Authorization': 'Bearer ' + tok2}
+        pres2 = client2.get('/api/v1/resident/presentation', headers=h2).json()
+        assert pres2['airi']['stage_model'] == model_id
+        assert pres2['model_credit']['name'] == 'Cloud Miku'
+        assert client2.get(f'/api/v1/resident/airi-models/{model_id}', headers=h2).content == vrm_bytes
