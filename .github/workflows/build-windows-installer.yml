@@ -1,0 +1,145 @@
+name: Build Windows Offline/Hybrid Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Installer version'
+        required: true
+        default: '1.0.0'
+        type: string
+      cloud_origin:
+        description: 'Primary cloud origin for hybrid mode and live avatar icon'
+        required: true
+        default: 'https://neighbour-yuenhk-live.onrender.com'
+        type: string
+      publish_release:
+        description: 'Publish installer to GitHub Release'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Windows installer (.exe)
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/installer/build-windows-exe.ps1 `
+            -Version "${{ inputs.version }}" `
+            -CloudOrigin "${{ inputs.cloud_origin }}"
+
+      - name: Smoke test installer (install, serve offline, verify endpoints, uninstall)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $SetupExe = Join-Path $PWD ".runtime\windows-installer\dist\Neighbour-Platform-Setup.exe"
+          $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\NeighbourPlatform"
+          $DesktopLink = Join-Path ([Environment]::GetFolderPath("Desktop")) "鄰伴智慧社區平台.lnk"
+          $TempData = Join-Path $env:TEMP "neighbour-smoke-data"
+          if (Test-Path $TempData) { Remove-Item -Recurse -Force $TempData }
+
+          Write-Host "[smoke] Running silent install..."
+          $inst = Start-Process -FilePath $SetupExe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($inst.ExitCode -ne 0) { throw "Silent install failed with exit code $($inst.ExitCode)" }
+
+          foreach ($req in @(
+            (Join-Path $InstallDir "NeighbourLauncher.exe"),
+            (Join-Path $InstallDir "neighbour-avatar.ico"),
+            (Join-Path $InstallDir "AVATAR-ICON-CREDIT.txt"),
+            (Join-Path $InstallDir "runtime\python.exe"),
+            $DesktopLink
+          )) {
+            if (-not (Test-Path $req)) { throw "Expected installed file missing: $req" }
+          }
+          Write-Host "[smoke] Installed files & desktop shortcut verified: $DesktopLink"
+
+          $PythonExe = Join-Path $InstallDir "runtime\python.exe"
+          $ServerProc = Start-Process -FilePath $PythonExe `
+            -ArgumentList "-m", "deploy.cloud.offline_app", "--host", "127.0.0.1", "--port", "18080", "--offline-only", "--storage-root", $TempData `
+            -WorkingDirectory $InstallDir -PassThru -WindowStyle Hidden
+          try {
+            $Ready = $false
+            for ($i = 0; $i -lt 40; $i++) {
+              try {
+                $h = Invoke-RestMethod -Uri "http://127.0.0.1:18080/health" -TimeoutSec 2
+                if ($h.public_ready -eq $true) { $Ready = $true; break }
+              } catch {
+                Start-Sleep -Milliseconds 300
+              }
+            }
+            if (-not $Ready) { throw "Installed server did not become ready on port 18080." }
+
+            $cfg = Invoke-RestMethod -Uri "http://127.0.0.1:18080/login-config" -TimeoutSec 5
+            if ($cfg.offline_local -ne $true -or $cfg.public_resident -ne $true) {
+              throw "Unexpected login-config: $($cfg | ConvertTo-Json -Compress)"
+            }
+
+            $access = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:18080/api/v1/resident/access" `
+              -Headers @{ Origin = "http://127.0.0.1:18080"; "Content-Type" = "application/json" } -Body "{}"
+            $chat = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:18080/api/v1/resident/chat" `
+              -Headers @{ Origin = "http://127.0.0.1:18080"; Authorization = "Bearer $($access.token)"; "Content-Type" = "application/json" } `
+              -Body (@{
+                submission_id = ("a" * 32)
+                session_id = ("b" * 32)
+                messages = @(@{ role = "user"; content = "我屋企廚房水喉漏水，一樓一室" })
+              } | ConvertTo-Json -Depth 4)
+            $replyText = $chat.choices[0].message.content
+            if ($replyText -notlike "*管理工作台*") {
+              throw "Unexpected offline chat reply: $replyText"
+            }
+            Write-Host "[smoke] Offline resident chat verified: $replyText"
+          } finally {
+            if ($ServerProc -and -not $ServerProc.HasExited) {
+              Stop-Process -Id $ServerProc.Id -Force -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Milliseconds 400
+            if (Test-Path $TempData) { Remove-Item -Recurse -Force $TempData -ErrorAction SilentlyContinue }
+          }
+
+          $Uninstaller = Get-ChildItem -Path $InstallDir -Filter "unins*.exe" | Select-Object -First 1
+          if (-not $Uninstaller) { throw "Uninstaller not found in $InstallDir" }
+          $uninst = Start-Process -FilePath $Uninstaller.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($uninst.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($uninst.ExitCode)" }
+          Write-Host "[smoke] Silent uninstall succeeded."
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: neighbour-windows-installer
+          path: |
+            .runtime/windows-installer/dist/Neighbour-Platform-Setup.exe
+            .runtime/windows-installer/dist/Neighbour-Platform-Setup.exe.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $Tag = "windows-offline-v${{ inputs.version }}"
+          $SetupExe = ".runtime/windows-installer/dist/Neighbour-Platform-Setup.exe"
+          $ShaFile = ".runtime/windows-installer/dist/Neighbour-Platform-Setup.exe.sha256"
+          $Notes = @"
+          ## 鄰伴智慧社區平台 Windows 一鍵安裝包（混合雲端優先＋斷網自動離線）
+
+          - 下載 **`Neighbour-Platform-Setup.exe`** 後直接雙擊安裝（無需管理員權限，自動於桌面建立數字人頭像捷徑）。
+          - **智能切換模式**：打開即秒進本機介面；有網時優先連接正式雲端 AI 對話與曉曼語音，斷網或網速過慢自動切換本機離線廣東話問答與報修接案引擎，無需設定任何 API 金鑰。
+          - **預設管理工作台口令**：``neighbour``（如需直立大電視模式可由開始功能表選擇「LED 直屏模式」）。
+          "@
+          gh release view $Tag > $null 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $Tag $SetupExe $ShaFile --clobber
+            gh release edit $Tag --notes $Notes
+          } else {
+            gh release create $Tag $SetupExe $ShaFile --title "鄰伴 Windows 安裝包 v${{ inputs.version }}" --notes $Notes
+          }

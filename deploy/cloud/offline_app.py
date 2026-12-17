@@ -8,6 +8,7 @@ Never connects to Turso, Render, Cloudflare, Azure, or Tavily.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import ipaddress
 import json
@@ -19,7 +20,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,6 +40,7 @@ from deploy.cloud.deletion_ledger import DeletionLedger
 from deploy.cloud.event_export import EventExportSnapshot
 from deploy.cloud.google_identity import InvalidIdentity, Principal
 from deploy.cloud.http_app import CloudServiceBodyLimit, include_selected
+from deploy.cloud.hybrid_upstream import HybridCloudUpstream
 from deploy.cloud.photo_api import PHOTO_PATH, photo_router
 from deploy.cloud.photo_store import PhotoStore
 from deploy.cloud.presentation import PUBLIC_PATH as PRESENTATION_PUBLIC_PATH
@@ -58,7 +60,7 @@ from deploy.cloud.staff_api import staff_path, staff_router
 from deploy.cloud.state_store import StateStore
 from deploy.cloud.transcription_api import PATH as TRANSCRIPTION_PATH
 from deploy.cloud.transcription_api import CloudTranscriptionBodyLimit
-from deploy.cloud.voice_api import STREAM_PATHS, CloudVoiceBodyLimit, voice_router
+from deploy.cloud.voice_api import STREAM_PATHS, CloudSpeech, CloudVoiceBodyLimit
 from deploy.cloud.web_assets import CloudWebAssets
 from edge_hub.assistant_memory import MemoryCapabilities, MemoryStore
 from edge_hub.browser_timing import BrowserTimings, timing_router
@@ -77,6 +79,7 @@ from edge_hub.resident_models import GEMMA_MODEL
 from edge_hub.service_desk import ServiceDeskStore, service_desk_router
 
 DEFAULT_STAFF_PASSWORD = 'neighbour'
+DEFAULT_CLOUD_ORIGIN = 'https://neighbour-yuenhk-live.onrender.com'
 DEFAULT_FLAGS = {
     'azure-voice-control.json': {'paused': True},
     'cloudflare-gemma-quota-stop.json': {'until': '2000-01-01T00:00:00+00:00'},
@@ -372,13 +375,21 @@ def create_offline_platform(
     *,
     storage_root: Path | None = None,
     staff_password: str | None = None,
+    cloud_origin: str | None = None,
+    hybrid_transport: httpx.AsyncBaseTransport | None = None,
 ):
-    """Build the complete standalone offline Neighbour platform ASGI application."""
+    """Build the complete standalone offline/hybrid Neighbour platform ASGI application."""
     root = Path(root).resolve() if root is not None else Path(__file__).resolve().parents[1]
     if not (root / 'cloud_frontend/CLOUD-ASSETS.json').is_file():
         root = Path(__file__).resolve().parents[2]
     storage_dir = Path(storage_root).resolve() if storage_root is not None else (root / '.runtime/offline-platform')
+    storage_dir.mkdir(parents=True, exist_ok=True)
     password = staff_password or os.environ.get('NEIGHBOUR_OFFLINE_STAFF_PASSWORD') or DEFAULT_STAFF_PASSWORD
+    resolved_origin = (
+        cloud_origin
+        if cloud_origin is not None
+        else os.environ.get('NEIGHBOUR_CLOUD_ORIGIN', '')
+    ).strip()
 
     services = _open_offline_services(storage_dir)
     site_access = SiteSessions(password_hash(password, rounds=100000))
@@ -387,6 +398,8 @@ def create_offline_platform(
     services.residents.runtime_settings = presentation.runtime
     faq = _load_offline_faq(root, storage_dir)
     hardware_app = create_offline_agent(root)
+    hybrid = HybridCloudUpstream(resolved_origin, transport=hybrid_transport)
+    pid_file = storage_dir / 'server.pid'
 
     def current_principal():
         return _principal.get()
@@ -399,18 +412,83 @@ def create_offline_platform(
     def verified_resident_request(_request):
         return current_principal() is not None
 
+    def model_connection(readonly):
+        return services.storage.connect(
+            services.estate.path.as_uri() + ('?mode=ro' if readonly else '?mode=rw'),
+            uri=True, timeout=20, check_same_thread=False,
+        )
+
+    avatar_assets = AvatarAssets(model_connection)
+    synced_credits: dict[str, dict] = {}
+    avatar_sync_task: asyncio.Task | None = None
+
+    async def _sync_live_avatar() -> None:
+        if not hybrid.enabled:
+            return
+        try:
+            bundle = await hybrid.fetch_live_avatar_bundle()
+            if bundle is None:
+                return
+            live_pres, model_bytes = bundle
+            live_airi = live_pres.get('airi', {})
+            model_id = str(live_airi.get('stage_model', '')).strip()
+            if not model_id:
+                return
+            credit = live_pres.get('model_credit')
+            model_name = (
+                str(credit.get('name')).strip()
+                if isinstance(credit, dict) and credit.get('name')
+                else model_id
+            )[:100]
+
+            def _apply() -> None:
+                current = presentation.current(refresh=True)
+                if current['revision'] != 1:
+                    return
+                if avatar_assets.get(model_id) is None:
+                    avatar_assets.put(model_id, model_name, model_bytes)
+                updated = {
+                    'name': current['name'],
+                    'greeting': current['greeting'],
+                    'background': current['background'],
+                    'persona': current['persona'],
+                    'robot_remote_url': current.get('robot_remote_url', ''),
+                    'airi': {**current['airi'], 'stage_model': model_id},
+                }
+                presentation.save(PresentationEdit(expected_revision=current['revision'], **updated))
+                if isinstance(credit, dict):
+                    synced_credits[model_id] = credit
+
+            await run_in_threadpool(_apply)
+        except asyncio.CancelledError:
+            raise
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error, HTTPException):
+            return
+
     @asynccontextmanager
     async def lifespan(app):
+        nonlocal avatar_sync_task
         app.state.robot_transport_client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=hardware_app),
             base_url='http://127.0.0.1:8000',
             timeout=25.0,
         )
+        with suppress(OSError):
+            pid_file.write_text(str(os.getpid()), encoding='ascii')
         app.state.started = True
+        if hybrid.enabled:
+            avatar_sync_task = asyncio.create_task(_sync_live_avatar())
         try:
             yield
         finally:
             app.state.started = False
+            if avatar_sync_task is not None and not avatar_sync_task.done():
+                avatar_sync_task.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await avatar_sync_task
+            with suppress(OSError):
+                pid_file.unlink(missing_ok=True)
+            await hybrid.aclose()
             await app.state.robot_transport_client.aclose()
             hardware_app.state.broker.close()
             await app.state.avatar_work.close()
@@ -423,14 +501,9 @@ def create_offline_platform(
     app.state.avatar_work = AvatarWork()
     app.state.reviewed_models = ReviewedModelImporter()
     app.state.offline_password_hint = password
+    app.state.hybrid = hybrid
 
-    def model_connection(readonly):
-        return services.storage.connect(
-            services.estate.path.as_uri() + ('?mode=ro' if readonly else '?mode=rw'),
-            uri=True, timeout=20, check_same_thread=False,
-        )
-
-    app.include_router(avatar_router(AvatarAssets(model_connection), presentation, require_staff, current_principal, app.state.avatar_work))
+    app.include_router(avatar_router(avatar_assets, presentation, require_staff, current_principal, app.state.avatar_work))
     app.include_router(reviewed_model_router(require_staff, app.state.reviewed_models, app.state.avatar_work))
 
     @app.post('/api/v1/service-desk/model-gallery/catalogue/check')
@@ -446,7 +519,8 @@ def create_offline_platform(
     @app.get(PRESENTATION_PUBLIC_PATH)
     def resident_presentation():
         value = presentation.public()
-        credit = app.state.reviewed_models.credit(value['airi']['stage_model'])
+        stage_model = value['airi']['stage_model']
+        credit = app.state.reviewed_models.credit(stage_model) or synced_credits.get(stage_model)
         if credit:
             value['model_credit'] = credit
         return value
@@ -474,10 +548,15 @@ def create_offline_platform(
     app.add_middleware(CloudTranscriptionBodyLimit)
 
     @app.post(TRANSCRIPTION_PATH)
-    async def offline_transcription():
+    async def offline_transcription(request: Request):
         if current_principal() is None:
             raise HTTPException(401)
-        raise HTTPException(503, '目前為離線模式，語音辨識需要網絡連線；請直接輸入文字對話。')
+        if hybrid.enabled:
+            raw = await request.body()
+            proxied = await hybrid.transcribe(raw, request.headers.get('content-type', 'application/octet-stream'))
+            if proxied is not None:
+                return proxied
+        raise HTTPException(503, '目前為離線模式或未能連接雲端語音服務，請直接輸入文字對話。')
 
     @app.exception_handler(RequestValidationError)
     async def validation(_request, _error):
@@ -486,7 +565,14 @@ def create_offline_platform(
     @app.get('/health')
     def health():
         return JSONResponse(
-            {'status': 'ready', 'public_ready': True, 'site_hardware': False, 'offline': True},
+            {
+                'status': 'ready',
+                'public_ready': True,
+                'site_hardware': False,
+                'offline': True,
+                'hybrid_cloud': hybrid.enabled,
+                'cloud_cooling_down': hybrid.in_cooldown(),
+            },
             status_code=200 if app.state.started and not services.closed else 503,
         )
 
@@ -505,9 +591,9 @@ def create_offline_platform(
             'configured': {
                 'cloudflare-workers-ai': True,
                 'microsoft-speech': True,
-                'openai-compatible-audio-transcription': False,
+                'openai-compatible-audio-transcription': hybrid.enabled,
             },
-            'check': 'offline_local_ready',
+            'check': 'hybrid_cloud_ready' if hybrid.enabled else 'offline_local_ready',
             'provider_requests': 0,
             'site_hardware': False,
         }
@@ -533,9 +619,17 @@ def create_offline_platform(
         }
 
     async def offline_completion(payload, *, prompt, context='', client=None, model=GEMMA_MODEL):
+        if hybrid.enabled:
+            upstream = await hybrid.chat(payload)
+            if upstream is not None:
+                return upstream
         return _offline_chat_response(payload, faq, context=context)
 
     async def chat(payload):
+        if hybrid.enabled:
+            upstream = await hybrid.chat(payload)
+            if upstream is not None:
+                return upstream
         return _offline_chat_response(payload, faq, context=payload.get('_service_context', ''))
 
     static = root / 'edge_hub/static'
@@ -548,12 +642,23 @@ def create_offline_platform(
     app.include_router(resident_adapter_router(resident_request=verified_resident_request, completion=offline_completion))
     include_selected(app, estate_router(services.estate, require_staff),
                      ('/api/v1/service-desk/knowledge', '/api/v1/service-desk/resident-memories'))
-    app.include_router(voice_router(
-        lambda _text: iter([b'\x00' * 4096]),
-        runtime=presentation.runtime,
-        options_chunks_factory=lambda _text, _options: iter([b'\x00' * 4096]),
-        staff_preview=lambda: current_principal() is not None and current_principal().role == 'staff',
-    ))
+
+    for stream_path in sorted(STREAM_PATHS):
+        @app.post(stream_path)
+        async def hybrid_voice_stream(body: CloudSpeech):
+            principal = current_principal()
+            if principal is None:
+                raise HTTPException(401)
+            if body.preview is not None and principal.role != 'staff':
+                raise HTTPException(403, '試聽設定只供管理工作台使用。')
+            if hybrid.enabled:
+                upstream = await hybrid.stream_voice(body.model_dump(exclude_none=True))
+                if upstream is not None:
+                    return upstream
+            return StreamingResponse(
+                iter(['data: {"error":"voice_unavailable"}\n\n']),
+                media_type='text/event-stream',
+            )
     app.include_router(photo_router(services, require_staff))
     app.include_router(staff_router(services, require_staff))
 
@@ -644,29 +749,40 @@ def _open_when_ready(url: str, health_url: str) -> None:
 
 
 def main() -> int:
-    """CLI entrypoint for launching the standalone offline Neighbour platform."""
+    """CLI entrypoint for launching the standalone offline/hybrid Neighbour platform."""
     import uvicorn
 
-    parser = argparse.ArgumentParser(description='Run offline Neighbour platform locally.')
+    parser = argparse.ArgumentParser(description='Run offline/hybrid Neighbour platform locally.')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8080)
+    parser.add_argument('--storage-root', default=os.environ.get('NEIGHBOUR_OFFLINE_STORAGE_ROOT', ''))
+    parser.add_argument('--cloud-origin', default=os.environ.get('NEIGHBOUR_CLOUD_ORIGIN', DEFAULT_CLOUD_ORIGIN))
+    parser.add_argument('--offline-only', action='store_true')
     parser.add_argument('--open-browser', action='store_true')
     parser.add_argument('--led', action='store_true')
     args = parser.parse_args()
 
     password = os.environ.get('NEIGHBOUR_OFFLINE_STAFF_PASSWORD') or DEFAULT_STAFF_PASSWORD
+    storage_path = Path(args.storage_root).expanduser() if args.storage_root else None
+    cloud_origin = '' if args.offline_only else (args.cloud_origin or '').strip()
     suffix = '/?led=1' if args.led else '/'
     console_url = f'http://{args.host}:{args.port}{suffix}'
     health_url = f'http://{args.host}:{args.port}/health'
-    print(f'[Neighbour Offline Platform] URL: {console_url}')
-    print(f'[Neighbour Offline Platform] Staff workbench password: {password}')
+    mode_label = 'offline-only' if not cloud_origin else f'hybrid ({cloud_origin} -> local fallback)'
+    print(f'[Neighbour Platform] Mode: {mode_label}')
+    print(f'[Neighbour Platform] URL: {console_url}')
+    print(f'[Neighbour Platform] Staff workbench password: {password}')
 
     if args.open_browser:
         threading.Thread(target=_open_when_ready, args=(console_url, health_url), daemon=True).start()
 
+    app = create_offline_platform(
+        storage_root=storage_path,
+        staff_password=password,
+        cloud_origin=cloud_origin,
+    )
     uvicorn.run(
-        'deploy.cloud.offline_app:create_offline_platform',
-        factory=True,
+        app,
         host=args.host,
         port=args.port,
         access_log=False,
