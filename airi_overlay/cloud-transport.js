@@ -37,12 +37,13 @@ function waitFor(promise, signal, timeoutMs = undefined) {
 }
 
 /**
- * @param {{origin: string, tokenProvider: () => Promise<{token: string, expiresAtMs: number}> | {token: string, expiresAtMs: number}, fetcher?: typeof fetch, now?: () => number, authTimeoutMs?: number}} options
+ * @param {{origin: string, tokenProvider: () => Promise<{token: string, expiresAtMs: number}> | {token: string, expiresAtMs: number}, fetcher?: typeof fetch, now?: () => number, authTimeoutMs?: number, allowLocalHttp?: boolean}} options
  */
-export function createCloudTransport({ origin, tokenProvider, fetcher = (...args) => globalThis.fetch(...args), now = () => Date.now(), authTimeoutMs = 10000 }) {
+export function createCloudTransport({ origin, tokenProvider, fetcher = (...args) => globalThis.fetch(...args), now = () => Date.now(), authTimeoutMs = 10000, allowLocalHttp = false }) {
   try {
     const base = new URL(origin)
-    if (base.protocol !== 'https:' || base.origin !== origin || base.port || base.username || base.password
+    const allowedHttp = allowLocalHttp === true && base.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(base.hostname)
+    if ((base.protocol !== 'https:' && !allowedHttp) || base.origin !== origin || (base.port && !allowedHttp) || base.username || base.password
       || base.pathname !== '/' || base.search || base.hash || typeof tokenProvider !== 'function'
       || typeof fetcher !== 'function' || typeof now !== 'function'
       || !Number.isFinite(authTimeoutMs) || authTimeoutMs < 1 || authTimeoutMs > 30000) {

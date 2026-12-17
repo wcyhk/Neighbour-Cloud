@@ -3,14 +3,16 @@ import { frameIdentity } from '/cloud/cloud-frame.js'
 import { recoveringFetch } from '/cloud/resident-recovery.js'
 
 let transport
+const allowLocalHttp = document.querySelector('meta[name="neighbour-offline-local"]')?.content === '1'
+  && location.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(location.hostname)
 try {
-  let identity = await frameIdentity({ target: window, parent, origin: location.origin,
+  let identity = await frameIdentity({ target: window, parent, origin: location.origin, allowLocalHttp,
     onClose() { transport?.clearAuth(); location.replace('/cloud/signed-out') } })
   const claims = JSON.parse(atob(identity.token.split('.')[1].replaceAll('-', '+').replaceAll('_', '/')))
   const canRenew = claims.role === 'resident'
   const settingsMode = new URLSearchParams(location.search).get('settings') === '1'
   let renewing
-  const base = createCloudTransport({ origin: location.origin, tokenProvider: () => identity })
+  const base = createCloudTransport({ origin: location.origin, tokenProvider: () => identity, allowLocalHttp })
   async function renew() {
     if (!canRenew) return false
     if (renewing) return renewing

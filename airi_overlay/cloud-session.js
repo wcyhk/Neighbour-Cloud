@@ -3,11 +3,12 @@
 /** @typedef {{token: string, expiresAtMs: number}} IdentityToken */
 /** @param {{origin: string, fetcher?: typeof fetch, now?: () => number,
  * onState?: (state: {state: string, role?: string}) => void, onClear?: () => void,
- * onReady?: (provider: () => IdentityToken) => Promise<void> | void}} options */
+ * onReady?: (provider: () => IdentityToken) => Promise<void> | void, allowLocalHttp?: boolean}} options */
 export function createCloudSession({ origin, fetcher = (...args) => globalThis.fetch(...args),
-  now = () => Date.now(), onState = () => {}, onClear = () => {}, onReady = async () => {} }) {
+  now = () => Date.now(), onState = () => {}, onClear = () => {}, onReady = async () => {}, allowLocalHttp = false }) {
   const parsed = new URL(origin)
-  if (parsed.protocol !== 'https:' || parsed.origin !== origin || parsed.port || parsed.username || parsed.password
+  const allowedHttp = allowLocalHttp === true && parsed.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(parsed.hostname)
+  if ((parsed.protocol !== 'https:' && !allowedHttp) || parsed.origin !== origin || (parsed.port && !allowedHttp) || parsed.username || parsed.password
     || parsed.pathname !== '/' || parsed.search || parsed.hash || typeof fetcher !== 'function') {
     throw new Error('cloud_session_configuration_required')
   }

@@ -3,10 +3,12 @@ import { createFrameBroker, frameIdentity } from '/cloud/cloud-frame.js'
 import { preloadModules } from '/cloud/module-warmup.js'
 
 let transport
+const allowLocalHttp = document.querySelector('meta[name="neighbour-offline-local"]')?.content === '1'
+  && location.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(location.hostname)
 try {
-  const identity = await frameIdentity({ target: window, parent, origin: location.origin,
+  const identity = await frameIdentity({ target: window, parent, origin: location.origin, allowLocalHttp,
     onClose() { transport?.clearAuth(); location.replace('/cloud/signed-out') } })
-  transport = createCloudTransport({ origin: location.origin, tokenProvider: () => identity })
+  transport = createCloudTransport({ origin: location.origin, tokenProvider: () => identity, allowLocalHttp })
   const proof = await transport.fetch('/api/v1/resident/session', { signal: AbortSignal.timeout(10000) })
   const data = await proof.json()
   if (!proof.ok || data.role !== 'staff' || data.authenticated !== true || data.storage_acceptance !== false)
@@ -22,11 +24,11 @@ try {
   }).catch(() => {})
   const settings = document.getElementById('cloudAiriSettings')
   const makeBroker = () => createFrameBroker({ origin: location.origin, frameWindow: () => settings?.contentWindow,
-    tokenProvider: () => identity })
+    tokenProvider: () => identity, allowLocalHttp })
   let broker = makeBroker()
   const robotFrame = document.getElementById('robotConsoleFrame')
   const makeRobotBroker = () => createFrameBroker({ origin: location.origin,
-    frameWindow: () => robotFrame?.contentWindow, tokenProvider: () => identity })
+    frameWindow: () => robotFrame?.contentWindow, tokenProvider: () => identity, allowLocalHttp })
   let robotBroker = makeRobotBroker()
   window.addEventListener('message', event => broker.receive(event))
   window.addEventListener('message', event => robotBroker.receive(event))

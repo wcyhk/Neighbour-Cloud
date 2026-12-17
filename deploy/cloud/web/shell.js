@@ -7,6 +7,8 @@ import { StartupRepair } from '/cloud/startup-repair.js'
 import { prepareCommunityIntroduction } from '/cloud/community-about.js'
 
 const node = id => document.getElementById(id)
+const allowLocalHttp = document.querySelector('meta[name="neighbour-offline-local"]')?.content === '1'
+  && location.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(location.hostname)
 preparePrivacy(document)
 installLedNavigation()
 function installLedNavigation() {
@@ -253,13 +255,13 @@ function show(area) {
   frame.allow = area === 'staff' ? "microphone 'none'; camera 'none'; autoplay 'self'" : "microphone 'self'; camera 'self'; autoplay 'self'"
   frame.referrerPolicy = 'no-referrer'
   frame.src = area === 'staff' ? '/cloud/admin' : '/cloud/resident?estate=1'
-  broker = createFrameBroker({ origin: location.origin, frameWindow: () => frame?.contentWindow, tokenProvider: provider })
+  broker = createFrameBroker({ origin: location.origin, frameWindow: () => frame?.contentWindow, tokenProvider: provider, allowLocalHttp })
   window.addEventListener('message', broker.receive)
   node('service').replaceChildren(frame)
   startupTimer = setTimeout(() => { void repairStartupFrame() }, 25000)
   for (const name of ['resident', 'staff']) node(name).setAttribute('aria-current', String(name === area))
 }
-const session = createCloudSession({ origin: location.origin, onClear: closeService,
+const session = createCloudSession({ origin: location.origin, allowLocalHttp, onClear: closeService,
   onReady(tokenProvider) { provider = tokenProvider },
   onState(state) {
     const status = node('status')
