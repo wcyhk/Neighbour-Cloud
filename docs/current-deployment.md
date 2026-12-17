@@ -4,7 +4,7 @@
 
 - 正式入口：[鄰伴智慧社區平台](https://neighbour-yuenhk-live.onrender.com/)（短網址入口：`https://wcy.hk/neighbour/`）
 - 公開原始碼庫：[wcyhk/Neighbour-Cloud](https://github.com/wcyhk/Neighbour-Cloud)
-- 最近程式部署：2026-12-17，`a56e7248a797b8483f5ab01aa1e9011ff99fa5ae`（`mouse-gaze-20261217-barrier64`，Deploy `dep-dchur5utlv9c73929n80`，實例 `srv-dbii3qijnfac73cgabd0-vcxh5`）
+- 最近程式部署：2026-12-17，`3a195043e9614299876f25b7b6e21ad52a0cac21`（`installer-cooldown-20261217-barrier65`，Deploy `dep-dchut1qvcj2c738totkg`，實例 `srv-dbii3qijnfac73cgabd0-s94ps`）
 - 最近功能更新：
   - 公開 GitHub 原始碼庫（`wcyhk/Neighbour-Cloud`）與 `https://wcy.hk/neighbour/` 入口跳轉；
   - 自然情境動作與掌心朝向校準（`barrier46`）；
@@ -23,15 +23,16 @@
   - 升級 **LED 直屏數字人放大與上方歡迎 QR 卡片版面（`barrier60–61`／`frontend134` 970 項資產）**：將歡迎 QR 卡片上移貼頂（`align-self: start`、`margin-top: clamp(6px,0.8dvh,12px)`、`padding: clamp(6px,2vw,14px)`，`180px` 以下極窄屏 `4px`）；同步把 `fullBodyLedFraming()` 調整為 `Math.min((viewport.width * 1.15) / width, (viewport.height * 0.86) / height)` 並將人物垂直起點上移至 `10%` 高度，令角色維持約 `1.28×` 放大效果同時從頭至鞋尖完整露出不裁切（實測兩款官方 VRM 模型整體高度佔比為 `12.3%–87.9%` 與 `11.5%–90.8%`），並確保一般桌面、手機（`390×844`）、平板與管理工作台完全維持原狀；
   - 修復 **雲端管理工作台與機械人控制頁多機並發背景輪詢過載（`barrier62`）**：切離 `#robots` 分頁時經 `neighbour-robot-pause` / `neighbour-robot-resume` 真正暫停 `/api/v1/robot/ep/fleet` 背景輪詢（保留原有 `blur` 紅外線與鍵盤停止保護），切回分頁立即刷新；雲端模式下機械人清單輪詢調整為連線中 `2 秒`、待機 `3 秒`、離線指數退避（`3s → 6s → 12s → 上限 15s`，手動重連／配對／熱點直連即時重設），不影響遙控與視訊串流；管理工作台求助列表（`service-workbench.js`）與巡查回報（`admin.html`）於視窗隱藏或切離 `#panel-work` 時暫停背景查詢，雲端模式背景刷新放寬至 `10 秒`（遇錯 `20 秒`，切回分頁與所有操作仍即時刷新），本機模式維持原有節奏與所有介面外觀不變；
   - 新增 **90 日訪客流量統計、裝置編號自訂命名與 Windows 安裝版上報（`barrier63`）**：後端 `deploy/cloud/visitor_analytics.py` 沿用現有 Turso `cloud_operations` 按日分桶儲存（自動清理超過 90 日紀錄，無新增資料庫或表結構變更），每個工作階段／區域僅去重寫入 1 筆，記錄香港時間、角色（居民／LED直屏／管理員／Google 職員電郵）、來源渠道（網頁版／Windows 安裝版）、真實來源 IP（優先 `CF-Connecting-IP`／`X-Forwarded-For`）、裝置與瀏覽器解析（支援 Android Client Hints 機型與 iPhone 螢幕規格＋DPR 推算參考如 `iPhone 16 Pro / 17 Pro`）及持續裝置編號 `DEV-XXXX`；管理工作台「用量與額度」分頁（`#panel-usage`）新增「訪客流量統計」卡片與 24 小時分時統計、無輪詢按需載入並支援行內自訂裝置名稱（`PUT /api/v1/service-desk/visitors/devices/{device_id}`）；入口頁「資料與私隱」同步補上連線紀錄告示；`offline_app.py`／`hybrid_upstream.py` 亦已加入 Windows 安裝版在線自動上報（附真實 Windows 電腦名稱），待重新建置並更新 GitHub 安裝檔即可於安裝版生效；
-  - 新增 **居民頁面與安裝版滑鼠視線追蹤（`barrier64`）**：新增 `deploy/cloud/web/mouse-gaze.js` 並串接 `frame-entry.js` 與 `shell.js`，於桌機移動指標時透過 `mapPointerToGaze` 平滑驅動數字人眼部與頭部視線跟隨（優先讓位予鏡頭臉部追蹤並支援 `prefers-reduced-motion` 及離開畫面復位）；此功能亦已收錄於 Windows 安裝版 `windows-offline-v1.2.0`（commit `79cd635`）。
-- 主機：Render Free、Singapore、單實例（於 2026-12-17 經用戶明確授權改為 `autoDeploy: yes`，後續 `push main` 會觸發自動部署，舊服務 `neighbour-yuenhk` 維持永久暫停）；資料：Turso Free。
-- 本次說明文件於切換 `autoDeploy: yes` 前完成推送，不會觸發額外 Render 重部署；啟用 `autoDeploy: yes` 後，後續推送至 `main` 將由 Render 自動部署。
+  - 新增 **居民頁面與安裝版滑鼠視線追蹤（`barrier64`）**：新增 `deploy/cloud/web/mouse-gaze.js` 並串接 `frame-entry.js` 與 `shell.js`，於桌機移動指標時透過 `mapPointerToGaze` 平滑驅動數字人眼部與頭部視線跟隨（優先讓位予鏡頭臉部追蹤並支援 `prefers-reduced-motion` 及離開畫面復位）；此功能亦已收錄於 Windows 安裝版 `windows-offline-v1.2.0`（commit `79cd635`）；
+  - 修復 **Windows 安裝版背景輪詢、冷卻轉發及日誌管線隱患（`barrier65`／`windows-offline-v1.2.1`）**：移除 `deploy/cloud/offline_app.py` 背景迴圈每 40 秒無條件請求正式雲端 `/api/v1/resident/presentation`（保留啟動同步與瀏覽器開啟時按需同步，並將快取有效期延至 `600 秒`、背景迴圈間隔改為 `60 秒`，只在有待補送離線個案或達 6 小時自動更新檢查時連線），令無人開啟頁面時 Render Free 可正常進入 15 分鐘閒置休眠；`deploy/cloud/hybrid_upstream.py` 的 `staff_forward()` 與 `offline_app.py` 管理台補送請求改為全面尊重 `in_cooldown()`、將 `GET/HEAD` 讀取逾時縮短至 `10 秒` 且將 `HTTP 500` 納入冷卻觸發，讓雲端忙碌時本機管理台立即降級顯示快取；`tools/installer/NeighbourLauncher.cs` 改用 `--log-file` 參數交由 `offline_app.py` 自行寫入並上限截斷 `server.log`（`RedirectStandardOutput = false`），避免啟動器退出後斷開子進程匿名管線；`deploy/cloud/auto_updater.py` 檢查已暫存檔改於 `asyncio.to_thread` 計算雜湊避免短暫阻塞事件迴圈；並已透過 GitHub Actions（Run `#50073350687`）發佈 [鄰伴 Windows 安裝包 v1.2.1](https://github.com/wcyhk/Neighbour-Cloud/releases/tag/windows-offline-v1.2.1)。
+- 主機：Render Free、Singapore、單實例（於 2026-12-17 經用戶明確授權改為 `autoDeploy: yes`，後續 `push main` 會觸發自動部署，純文件提交附 `[skip render]` 避免重複觸發；舊服務 `neighbour-yuenhk` 維持永久暫停）；資料：Turso Free。
+- 本次說明文件更新附 `[skip render]`，不觸發 Render 重部署，亦不更改任何線上運行程式或設定。
 
 ## 已核對甚麼？
 
-- 本次 `barrier64` 隔離驗收通過：Ruff 靜態檢查、70 項後端隔離 `pytest`（`test_cloud_http_app.py`、`test_cloud_rollout.py`、`test_cloud_web_assets.py`、`test_cloud_visitor_analytics.py`、`test_offline_platform.py`、`test_auto_updater.py`）、37 項 Node 單元測試（`mouse-gaze.test.cjs`、`cloud-frame.test.cjs`、`cloud-session.test.cjs`、`cloud-transport.test.cjs`）、`CloudWebAssets` 969 項資產檢查及完整 15 份 `tests/acceptance/workbench-mobile.browser.cjs` 雙瀏覽器驗收通過。
-- 線上正式 HTTPS `/health`（`public_ready: true`）與更新後之靜態資產（`/cloud/mouse-gaze.js`、`/cloud/frame-entry.js`、`/cloud/shell.js`）逐位元組 SHA-256 核對 100% 吻合；無憑證及偽造 Bearer 呼叫 `/api/v1/service-desk/requests` 與 `/api/v1/service-desk/visitors` 維持 `401`；舊實例 `srv-dbii3qijnfac73cgabd0-5h27d` 已先核實停止（停止事件 `evt-dchurv8uv8cc7382pca0`）後才寫入 `barrier64` HMAC 簽署收據至 Turso `cloud_release_probes`（`rollout-approved`），放行唯一新實例 `srv-dbii3qijnfac73cgabd0-vcxh5`。
-- Turso 全 13 項雜湊（含 `cloud_presentation` `revision 27`、`microphone_enabled: false` 與 `MB842_count: 1`）審批前後完全一致，歷史用量配額沒有減少。
+- 本次 `barrier65` 隔離驗收通過：`ruff check deploy/cloud tools tests/test_offline_platform.py` 通過、86 項後端隔離 `pytest`（`test_cloud_http_app.py`、`test_cloud_rollout.py`、`test_cloud_visitor_analytics.py`、`test_cloud_staff_api.py`、`test_offline_platform.py`、`test_auto_updater.py`）全數通過、36 項 Node 單元測試（`ep-fleet.test.cjs`、`workbench-live.test.cjs`、`mouse-gaze.test.cjs`）全數通過、`CloudWebAssets` 969 項資產檢查通過及完整 15 份 `tests/acceptance/workbench-mobile.browser.cjs` 雙瀏覽器驗收通過。
+- 線上正式 HTTPS `/health`（`public_ready: true`）與公開靜態資產（`/`、`/cloud/shell.js`、`/cloud/frame-entry.js`、`/cloud/mouse-gaze.js`、`/cloud/admin`、`/cloud/admin/visitors.js`）逐位元組 SHA-256 核對 100% 吻合；無憑證及偽造 Bearer 呼叫 `POST /api/v1/resident/visit`、`GET /api/v1/service-desk/visitors`、`PUT /api/v1/service-desk/visitors/devices/DEV-1234` 維持 `401`；舊實例 `srv-dbii3qijnfac73cgabd0-vcxh5` 已先核實於 `2026-12-17T14:17:55Z` 結束程序（`deploy_ended` 事件 `evt-dchuu52oh7ds73bfp4vg`）後才寫入 `barrier65` HMAC 簽署收據至 Turso `cloud_release_probes`（`rollout-approved`），放行唯一新實例 `srv-dbii3qijnfac73cgabd0-s94ps`。
+- Windows 安裝版 [v1.2.1](https://github.com/wcyhk/Neighbour-Cloud/releases/tag/windows-offline-v1.2.1) 由 commit `3a195043e9614299876f25b7b6e21ad52a0cac21` 透過 GitHub Actions（Run `#50073350687`）完成編譯及靜默安裝煙霧測試並發佈 `Neighbour-Platform-Setup.exe` 與 `.sha256`。
 
 ## 驗收與限制
 
