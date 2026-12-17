@@ -471,3 +471,22 @@ try {
   }
 }
 catch { node('status').textContent = '服務暫時未能載入，請稍後重整。'; launch.fail('服務暫時未能載入，可以重新連接。') }
+
+let lastShellGazeAt = 0
+document.addEventListener('pointermove', event => {
+  if (event.pointerType === 'touch' || currentArea !== 'resident' || !frame?.contentWindow || frame.classList.contains('is-warming'))
+    return
+  const now = performance.now()
+  if (now - lastShellGazeAt < 40 || !window.innerWidth || !window.innerHeight)
+    return
+  lastShellGazeAt = now
+  frame.contentWindow.postMessage({
+    type: 'neighbour-mouse-gaze',
+    nx: event.clientX / window.innerWidth,
+    ny: event.clientY / window.innerHeight,
+  }, location.origin)
+}, { passive: true })
+document.addEventListener('pointerleave', () => {
+  if (currentArea === 'resident' && frame?.contentWindow)
+    frame.contentWindow.postMessage({ type: 'neighbour-mouse-gaze', clear: true }, location.origin)
+})

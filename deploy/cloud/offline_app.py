@@ -35,6 +35,11 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from deploy.cloud.airi_runtime import AiriRuntime
+from deploy.cloud.auto_updater import (
+    check_and_stage_update,
+    read_installed_version,
+    read_staged_update,
+)
 from deploy.cloud.avatar_api import RESIDENT as AVATAR_RESIDENT_PATH
 from deploy.cloud.avatar_api import AvatarWork, avatar_router
 from deploy.cloud.avatar_assets import MODEL_ID, AvatarAssets, model_digest
@@ -635,6 +640,8 @@ def create_offline_platform(
         return out
 
     async def _background_sync_loop() -> None:
+        update_checked_at = 0.0
+        boot_at = time.monotonic()
         while app.state.started:
             with suppress(asyncio.CancelledError):
                 await asyncio.sleep(20.0)
@@ -644,6 +651,14 @@ def create_offline_platform(
                     try:
                         await _flush_pending_offline_cases()
                         await _sync_live_presentation(force=False)
+                        now = time.monotonic()
+                        if (
+                            (root / 'VERSION.txt').is_file()
+                            and now - boot_at >= 45.0
+                            and (update_checked_at == 0.0 or now - update_checked_at >= 21600.0)
+                        ):
+                            update_checked_at = now
+                            await check_and_stage_update(root, storage_dir)
                     except (OSError, ValueError, TypeError, sqlite3.Error, RuntimeError):
                         pass
 
@@ -895,6 +910,7 @@ def create_offline_platform(
     @app.get('/health')
     def health():
         live = sync_store.get_live_presentation()
+        staged = read_staged_update(storage_dir)
         return JSONResponse(
             {
                 'status': 'ready',
@@ -905,6 +921,8 @@ def create_offline_platform(
                 'cloud_cooling_down': hybrid.in_cooldown(),
                 'pending_sync_count': sync_store.pending_count(),
                 'synced_live_model': (live or {}).get('airi', {}).get('stage_model', ''),
+                'installed_version': read_installed_version(root),
+                'staged_update_version': str(staged.get('version') or '') if staged else '',
             },
             status_code=200 if app.state.started and not services.closed else 503,
         )

@@ -52,6 +52,7 @@ Name: "{autoprograms}\鄰伴智慧社區平台\鄰伴智慧社區平台"; Filena
 Name: "{autoprograms}\鄰伴智慧社區平台\鄰伴智慧社區平台（LED 直屏模式）"; Filename: "{app}\NeighbourLauncher.exe"; Parameters: "--led"; IconFilename: "{app}\neighbour-avatar.ico"
 Name: "{autoprograms}\鄰伴智慧社區平台\鄰伴智慧社區平台（純離線模式）"; Filename: "{app}\NeighbourLauncher.exe"; Parameters: "--offline-only"; IconFilename: "{app}\neighbour-avatar.ico"
 Name: "{autoprograms}\鄰伴智慧社區平台\停止鄰伴本機服務"; Filename: "{app}\NeighbourLauncher.exe"; Parameters: "--stop"; IconFilename: "{app}\neighbour-avatar.ico"
+Name: "{autoprograms}\鄰伴智慧社區平台\檢查並更新鄰伴智慧社區平台"; Filename: "{app}\NeighbourLauncher.exe"; Parameters: "--check-update"; IconFilename: "{app}\neighbour-avatar.ico"
 Name: "{autoprograms}\鄰伴智慧社區平台\解除安裝鄰伴智慧社區平台"; Filename: "{uninstallexe}"
 
 [Run]

@@ -48,6 +48,7 @@ SHELL = {
     '/cloud/resident-recovery.js': (OVERLAY / 'resident-recovery.js', 'text/javascript'),
     '/cloud/resident-gaze-worker.js': (OVERLAY / 'resident-gaze-worker.js', 'text/javascript'),
     '/cloud/resident-panel.css': (OVERLAY / 'resident-panel.css', 'text/css'),
+    '/cloud/mouse-gaze.js': (WEB / 'mouse-gaze.js', 'text/javascript'),
     '/cloud/mascot.css': (WEB / 'mascot.css', 'text/css'),
     '/assets/brand/neighbour-house-apricot-v1.webp': (WEB / 'brand/neighbour-house-apricot-v1.webp', 'image/webp'),
     '/assets/brand/favicon-32.png': (WEB / 'brand/favicon-32.png', 'image/png'),

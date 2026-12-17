@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from deploy.cloud.google_identity import Principal
 from deploy.cloud.offline_app import create_offline_platform
-from deploy.cloud.operations import Operations, migrate as migrate_operations
+from deploy.cloud.operations import Operations
+from deploy.cloud.operations import migrate as migrate_operations
 from deploy.cloud.visitor_analytics import (
     DAY_NAMESPACE,
     HKT,
@@ -88,7 +89,7 @@ def test_visitor_analytics_dedup_90_day_pruning_and_device_labels(tmp_path):
     db, ops = _make_ops(tmp_path)
     try:
         base_dt = datetime(2026, 12, 17, 14, 30, tzinfo=HKT)
-        now_box = [int(base_dt.astimezone(timezone.utc).timestamp() * 1000)]
+        now_box = [int(base_dt.astimezone(UTC).timestamp() * 1000)]
         analytics = VisitorAnalytics(ops, now=lambda: now_box[0])
 
         # Seed a 91-day-old bucket and an exact 90th-day (89 days ago) bucket.
@@ -157,8 +158,10 @@ def test_visitor_analytics_dedup_90_day_pruning_and_device_labels(tmp_path):
 @pytest.fixture
 def visitor_api(seeded, keys, tmp_path):
     import asyncio
+
     import test_cloud_bootstrap
     import test_cloud_google_identity
+
     from deploy.cloud.bootstrap import open_services
     from deploy.cloud.google_identity import GoogleIdentityVerifier
     from deploy.cloud.http_app import create_app

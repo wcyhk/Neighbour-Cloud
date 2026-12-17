@@ -77,6 +77,7 @@ foreach ($RootFile in @("ACKNOWLEDGEMENTS.md", "START-ROBOT-CONSOLE.cmd", "START
         Copy-Item -Path $SrcFile -Destination (Join-Path $StageDir $RootFile) -Force
     }
 }
+Set-Content -Path (Join-Path $StageDir "VERSION.txt") -Value $Version -Encoding Ascii -NoNewline
 
 Write-Host "[build-installer] Preparing offline EP SDK assets (best-effort)..."
 try {
@@ -99,7 +100,7 @@ $CreditFile = Join-Path $StageDir "AVATAR-ICON-CREDIT.txt"
 if ($LASTEXITCODE -ne 0) { throw "Failed to generate neighbour-avatar.ico." }
 
 Write-Host "[build-installer] Verifying embedded Python imports and create_offline_platform..."
-& $RuntimePython -c "import os, shutil, tempfile; from pathlib import Path; os.chdir(r'$StageDir'); from deploy.cloud.offline_app import create_offline_platform; tmp = tempfile.mkdtemp(); app = create_offline_platform(Path(r'$StageDir'), storage_root=Path(tmp), cloud_origin=''); shutil.rmtree(tmp, ignore_errors=True); print('embedded_runtime_ok')"
+& $RuntimePython -c "import os, shutil, tempfile; from pathlib import Path; os.chdir(r'$StageDir'); import deploy.cloud.auto_updater, deploy.cloud.visitor_analytics; from deploy.cloud.offline_app import create_offline_platform; tmp = tempfile.mkdtemp(); app = create_offline_platform(Path(r'$StageDir'), storage_root=Path(tmp), cloud_origin=''); shutil.rmtree(tmp, ignore_errors=True); print('embedded_runtime_ok')"
 if ($LASTEXITCODE -ne 0) { throw "Embedded Python failed import verification." }
 
 # Remove caches and bytecode to shrink installer size cleanly.

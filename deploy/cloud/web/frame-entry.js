@@ -1,5 +1,6 @@
 import { createCloudTransport } from '/cloud/cloud-transport.js'
 import { frameIdentity } from '/cloud/cloud-frame.js'
+import { installMouseGaze } from '/cloud/mouse-gaze.js'
 import { recoveringFetch } from '/cloud/resident-recovery.js'
 
 let transport
@@ -38,7 +39,8 @@ try {
     __NEIGHBOUR_CLOUD__: { value: true }, __NEIGHBOUR_REMOTE__: { value: true },
     __NEIGHBOUR_CLOUD_TRANSPORT__: { value: transport },
   })
-  window.addEventListener('pagehide', () => transport.clearAuth(), { once: true })
+  const stopMouseGaze = settingsMode ? () => {} : installMouseGaze(window)
+  window.addEventListener('pagehide', () => { stopMouseGaze(); transport.clearAuth() }, { once: true })
   const entry = document.querySelector('meta[name="neighbour-cloud-entry"]')?.content
   if (!entry || !/^\/assets\/[\w-]+\.js$/.test(entry)) throw new Error('cloud_entry_unavailable')
   await import(entry)
