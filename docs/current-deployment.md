@@ -4,7 +4,7 @@
 
 - 正式入口：[鄰伴智慧社區平台](https://neighbour-yuenhk-live.onrender.com/)（短網址入口：`https://wcy.hk/neighbour/`）
 - 公開原始碼庫：[wcyhk/Neighbour-Cloud](https://github.com/wcyhk/Neighbour-Cloud)
-- 最近程式部署：2026-12-17，`1e0a712afa17590596fbd5f399a102432342d0fd`（`visitor-analytics-20261217-barrier63`，Deploy `dep-dchu5b59fdbs73duko8g`，實例 `srv-dbii3qijnfac73cgabd0-5h27d`）
+- 最近程式部署：2026-12-17，`a56e7248a797b8483f5ab01aa1e9011ff99fa5ae`（`mouse-gaze-20261217-barrier64`，Deploy `dep-dchur5utlv9c73929n80`，實例 `srv-dbii3qijnfac73cgabd0-vcxh5`）
 - 最近功能更新：
   - 公開 GitHub 原始碼庫（`wcyhk/Neighbour-Cloud`）與 `https://wcy.hk/neighbour/` 入口跳轉；
   - 自然情境動作與掌心朝向校準（`barrier46`）；
@@ -22,14 +22,15 @@
   - 修復 **LED 直屏 3D（VRM）數字人定時／重載後自動縮小問題（`barrier59`／`frontend132` 970 項資產）**：改用不受骨架姿勢影響的靜態 `geometry.boundingBox`、略過 `VRMC_springBone_collider` 與隱藏網格，並在直屏展示模式下依軀幹骨骼將水平取景寬度上限約束為身高 `0.36` 倍（避免於 `VRMModel` 重載或每小時刷新時快取到雙手平舉的 T-pose 寬度 `1.373m` 而將人物壓縮至畫面三分之一）；另以模組級 `WeakMap` 記錄及還原未接管前的 `camera.view` 並防護無效視口與 `aspect`，杜絕視圖重掛時 `setViewOffset` 雙重疊加縮小（實測兩款官方 VRM 模型無論 T-pose 或垂手皆穩定維持完整比例）；
   - 升級 **LED 直屏數字人放大與上方歡迎 QR 卡片版面（`barrier60–61`／`frontend134` 970 項資產）**：將歡迎 QR 卡片上移貼頂（`align-self: start`、`margin-top: clamp(6px,0.8dvh,12px)`、`padding: clamp(6px,2vw,14px)`，`180px` 以下極窄屏 `4px`）；同步把 `fullBodyLedFraming()` 調整為 `Math.min((viewport.width * 1.15) / width, (viewport.height * 0.86) / height)` 並將人物垂直起點上移至 `10%` 高度，令角色維持約 `1.28×` 放大效果同時從頭至鞋尖完整露出不裁切（實測兩款官方 VRM 模型整體高度佔比為 `12.3%–87.9%` 與 `11.5%–90.8%`），並確保一般桌面、手機（`390×844`）、平板與管理工作台完全維持原狀；
   - 修復 **雲端管理工作台與機械人控制頁多機並發背景輪詢過載（`barrier62`）**：切離 `#robots` 分頁時經 `neighbour-robot-pause` / `neighbour-robot-resume` 真正暫停 `/api/v1/robot/ep/fleet` 背景輪詢（保留原有 `blur` 紅外線與鍵盤停止保護），切回分頁立即刷新；雲端模式下機械人清單輪詢調整為連線中 `2 秒`、待機 `3 秒`、離線指數退避（`3s → 6s → 12s → 上限 15s`，手動重連／配對／熱點直連即時重設），不影響遙控與視訊串流；管理工作台求助列表（`service-workbench.js`）與巡查回報（`admin.html`）於視窗隱藏或切離 `#panel-work` 時暫停背景查詢，雲端模式背景刷新放寬至 `10 秒`（遇錯 `20 秒`，切回分頁與所有操作仍即時刷新），本機模式維持原有節奏與所有介面外觀不變；
-  - 新增 **90 日訪客流量統計、裝置編號自訂命名與 Windows 安裝版上報（`barrier63`）**：後端 `deploy/cloud/visitor_analytics.py` 沿用現有 Turso `cloud_operations` 按日分桶儲存（自動清理超過 90 日紀錄，無新增資料庫或表結構變更），每個工作階段／區域僅去重寫入 1 筆，記錄香港時間、角色（居民／LED直屏／管理員／Google 職員電郵）、來源渠道（網頁版／Windows 安裝版）、真實來源 IP（優先 `CF-Connecting-IP`／`X-Forwarded-For`）、裝置與瀏覽器解析（支援 Android Client Hints 機型與 iPhone 螢幕規格＋DPR 推算參考如 `iPhone 16 Pro / 17 Pro`）及持續裝置編號 `DEV-XXXX`；管理工作台「用量與額度」分頁（`#panel-usage`）新增「訪客流量統計」卡片與 24 小時分時統計、無輪詢按需載入並支援行內自訂裝置名稱（`PUT /api/v1/service-desk/visitors/devices/{device_id}`）；入口頁「資料與私隱」同步補上連線紀錄告示；`offline_app.py`／`hybrid_upstream.py` 亦已加入 Windows 安裝版在線自動上報（附真實 Windows 電腦名稱），待重新建置並更新 GitHub 安裝檔即可於安裝版生效。
-- 主機：Render Free、Singapore、單實例（`autoDeploy: no`）；資料：Turso Free。
-- 本次說明文件更新不觸發 Render 重新部署，亦不更改任何線上運行程式或設定。
+  - 新增 **90 日訪客流量統計、裝置編號自訂命名與 Windows 安裝版上報（`barrier63`）**：後端 `deploy/cloud/visitor_analytics.py` 沿用現有 Turso `cloud_operations` 按日分桶儲存（自動清理超過 90 日紀錄，無新增資料庫或表結構變更），每個工作階段／區域僅去重寫入 1 筆，記錄香港時間、角色（居民／LED直屏／管理員／Google 職員電郵）、來源渠道（網頁版／Windows 安裝版）、真實來源 IP（優先 `CF-Connecting-IP`／`X-Forwarded-For`）、裝置與瀏覽器解析（支援 Android Client Hints 機型與 iPhone 螢幕規格＋DPR 推算參考如 `iPhone 16 Pro / 17 Pro`）及持續裝置編號 `DEV-XXXX`；管理工作台「用量與額度」分頁（`#panel-usage`）新增「訪客流量統計」卡片與 24 小時分時統計、無輪詢按需載入並支援行內自訂裝置名稱（`PUT /api/v1/service-desk/visitors/devices/{device_id}`）；入口頁「資料與私隱」同步補上連線紀錄告示；`offline_app.py`／`hybrid_upstream.py` 亦已加入 Windows 安裝版在線自動上報（附真實 Windows 電腦名稱），待重新建置並更新 GitHub 安裝檔即可於安裝版生效；
+  - 新增 **居民頁面與安裝版滑鼠視線追蹤（`barrier64`）**：新增 `deploy/cloud/web/mouse-gaze.js` 並串接 `frame-entry.js` 與 `shell.js`，於桌機移動指標時透過 `mapPointerToGaze` 平滑驅動數字人眼部與頭部視線跟隨（優先讓位予鏡頭臉部追蹤並支援 `prefers-reduced-motion` 及離開畫面復位）；此功能亦已收錄於 Windows 安裝版 `windows-offline-v1.2.0`（commit `79cd635`）。
+- 主機：Render Free、Singapore、單實例（於 2026-12-17 經用戶明確授權改為 `autoDeploy: yes`，後續 `push main` 會觸發自動部署，舊服務 `neighbour-yuenhk` 維持永久暫停）；資料：Turso Free。
+- 本次說明文件於切換 `autoDeploy: yes` 前完成推送，不會觸發額外 Render 重部署；啟用 `autoDeploy: yes` 後，後續推送至 `main` 將由 Render 自動部署。
 
 ## 已核對甚麼？
 
-- 本次 `barrier63` 隔離驗收通過：Ruff 靜態檢查、80 項後端隔離 `pytest`（`test_cloud_visitor_analytics.py`、`test_cloud_http_app.py`、`test_cloud_rollout.py`、`test_cloud_staff_api.py`、`test_offline_platform.py`）、57 項 Node 單元測試、`CloudWebAssets` 資產檢查及完整 15 份 `tests/acceptance/workbench-mobile.browser.cjs` 雙瀏覽器驗收通過。
-- 線上正式 HTTPS `/health`（`public_ready: true`）與更新後之靜態資產（`/`、`/cloud/shell.js`、`/cloud/admin`、`/cloud/admin/visitors.js`、`/cloud/admin-entry.js`、`/assets/service-shell.css`）逐位元組 SHA256 核對通過；無憑證及偽造 Bearer 呼叫 `POST /api/v1/resident/visit`、`GET /api/v1/service-desk/visitors`、`PUT /api/v1/service-desk/visitors/devices/DEV-1234` 維持 `401`；舊實例 `srv-dbii3qijnfac73cgabd0-86284` 已先核實於 `2026-12-17T13:26:53.109Z` 退出後才簽發 `barrier63` 收據放行唯一新實例 `srv-dbii3qijnfac73cgabd0-5h27d`。
+- 本次 `barrier64` 隔離驗收通過：Ruff 靜態檢查、70 項後端隔離 `pytest`（`test_cloud_http_app.py`、`test_cloud_rollout.py`、`test_cloud_web_assets.py`、`test_cloud_visitor_analytics.py`、`test_offline_platform.py`、`test_auto_updater.py`）、37 項 Node 單元測試（`mouse-gaze.test.cjs`、`cloud-frame.test.cjs`、`cloud-session.test.cjs`、`cloud-transport.test.cjs`）、`CloudWebAssets` 969 項資產檢查及完整 15 份 `tests/acceptance/workbench-mobile.browser.cjs` 雙瀏覽器驗收通過。
+- 線上正式 HTTPS `/health`（`public_ready: true`）與更新後之靜態資產（`/cloud/mouse-gaze.js`、`/cloud/frame-entry.js`、`/cloud/shell.js`）逐位元組 SHA-256 核對 100% 吻合；無憑證及偽造 Bearer 呼叫 `/api/v1/service-desk/requests` 與 `/api/v1/service-desk/visitors` 維持 `401`；舊實例 `srv-dbii3qijnfac73cgabd0-5h27d` 已先核實停止（停止事件 `evt-dchurv8uv8cc7382pca0`）後才寫入 `barrier64` HMAC 簽署收據至 Turso `cloud_release_probes`（`rollout-approved`），放行唯一新實例 `srv-dbii3qijnfac73cgabd0-vcxh5`。
 - Turso 全 13 項雜湊（含 `cloud_presentation` `revision 27`、`microphone_enabled: false` 與 `MB842_count: 1`）審批前後完全一致，歷史用量配額沒有減少。
 
 ## 驗收與限制

@@ -26,13 +26,13 @@
 
 ## 2. 嚴格維運紅線（禁止違反）
 
-1. **單寫入者與不自動部署**：
-   - 正式主機為 **Render Free（Singapore、單實例、`autoDeploy: no`）**，資料庫為 **Turso Free**。
-   - **純文件提交不會亦不應觸發 Render 部署**。
-   - 舊服務 `neighbour-yuenhk.onrender.com` 必須保持暫停，嚴禁同時啟動兩個正式寫入者。
+1. **單寫入者與自動部署狀態**：
+   - 正式主機為 **Render Free（Singapore、單實例）**，資料庫為 **Turso Free**。
+   - **2026-12-17 起經用戶明確授權改為 `autoDeploy: yes`**：每次推送至 `main`（含文件提交）均會觸發 Render 自動重部署；單寫入者交接保護仍須遵守，避免並發寫入。
+   - 舊服務 `neighbour-yuenhk.onrender.com`（`srv-dbi41m2fngtc73c82fq0`）必須保持永久暫停（`autoDeploy: no`），嚴禁同時啟動兩個正式寫入者。
 2. **Barrier 停寫交接協議（`deploy/cloud/rollout.py`）**：
-   - 目前鎖定：`SERVICE = 'srv-dbii3qijnfac73cgabd0'`、`RELEASE = 'led-high-full-body-20261216-barrier61'`。
-   - 每次正式程式發版前必須遞增 `RELEASE`（更新 `barrier<N>`），並於發版時核實舊寫入者實例已真正停止、透過 Turso `cloud_release_probes` 寫入經 HMAC 簽署的 `rollout-approved` 收據；**嚴禁以滾動部署取代停寫核實**。
+   - 目前鎖定：`SERVICE = 'srv-dbii3qijnfac73cgabd0'`、`RELEASE = 'mouse-gaze-20261217-barrier64'`。
+   - 每次正式程式發版若遞增 `RELEASE`（更新 `barrier<N>`），必須核實舊寫入者實例已真正停止、透過 Turso `cloud_release_probes` 寫入經 HMAC 簽署的 `rollout-approved` 收據；**嚴禁以滾動部署取代遞增 barrier 時的停寫核實**。
 3. **免費方案與零自動付費**：
    - Render、Turso、Cloudflare（Gemma / Whisper）、Azure（曉曼 F0）、Tavily 一律使用免費方案，禁止啟用自動充值或付費升級。
    - `.github/workflows/acceptance.yml` 維持手動 `workflow_dispatch` 且受限於 `NEIGHBOUR_CI_FREE_ONLY` 閘門，勿擅自恢復 push/PR 自動 CI。
@@ -92,4 +92,4 @@ node .experiments/optimization-lab-20261029/node/node_modules/promptfoo/dist/src
 3. **發版後核對**：
    - 唯讀驗證 `https://neighbour-yuenhk-live.onrender.com/health` 回傳 `public_ready: true`，並逐位元組比對公開靜態資產 SHA256。
    - 確認未授權 API 呼叫維持回傳 `401`。
-   - 更新 `docs/current-deployment.md`（記錄新 commit SHA、Deploy ID、實例與驗證範圍；純文件提交不重部署）。
+   - 更新 `docs/current-deployment.md`（記錄新 commit SHA、Deploy ID、實例與驗證範圍；啟用 `autoDeploy: yes` 後 `push main` 會觸發自動部署）。
