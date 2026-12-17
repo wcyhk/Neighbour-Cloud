@@ -44,6 +44,7 @@ from deploy.cloud.rate_limit import (
     CloudflareAutoDefense,
     RateLimiter,
     SecurityAuditLog,
+    SecurityEmailNotifier,
     security_router,
 )
 from deploy.cloud.reviewed_model_api import PATH as REVIEWED_MODELS_PATH
@@ -128,10 +129,38 @@ def validate_origin(origin):
     return parsed.hostname
 
 
+def _schedule_security_email(
+    email_notifier: SecurityEmailNotifier | None,
+    task_bucket: set[asyncio.Task],
+    *,
+    rule: str,
+    ip: str,
+    method: str,
+    path: str,
+    forensics: dict[str, str] | None = None,
+    summary_note: str = '',
+) -> None:
+    if email_notifier is None or not email_notifier.should_notify(rule, ip):
+        return
+    task = asyncio.create_task(
+        email_notifier.send_alert(
+            rule=rule,
+            ip=ip,
+            method=method,
+            path=path,
+            forensics=forensics,
+            summary_note=summary_note,
+        )
+    )
+    task_bucket.add(task)
+    task.add_done_callback(task_bucket.discard)
+
+
 class CloudBoundary:
     def __init__(self, app, services, verifier, origin, *, storage_acceptance=False, web_assets=None,
                  maintenance=None, site_access=None, patrol_ingest=None, extra_origins=None,
-                 rate_limiter=None, security_log=None, trust_cf_headers=None, auto_defense=None):
+                 rate_limiter=None, security_log=None, trust_cf_headers=None, auto_defense=None,
+                 email_notifier=None):
         host = validate_origin(origin)
         allowed_origins = {host: origin}
         for extra in (extra_origins or ()):
@@ -149,22 +178,34 @@ class CloudBoundary:
         self.security_log = security_log
         self.trust_cf_headers = trust_cf_headers
         self.auto_defense = auto_defense
+        self.email_notifier = email_notifier
         self._defense_tasks: set[asyncio.Task] = set()
 
     async def _escalate_cloudflare(self, *, ip: str, method: str, path: str, forensics: dict[str, str]) -> None:
         if self.auto_defense is None:
             return
         ok = await self.auto_defense.set_security_level('under_attack')
-        if ok and self.security_log is not None:
-            with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
-                await run_in_threadpool(
-                    self.security_log.record,
-                    ip=ip,
-                    rule='auto_under_attack_on',
-                    method=method,
-                    path=path,
-                    **forensics,
-                )
+        if ok:
+            if self.security_log is not None:
+                with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
+                    await run_in_threadpool(
+                        self.security_log.record,
+                        ip=ip,
+                        rule='auto_under_attack_on',
+                        method=method,
+                        path=path,
+                        **forensics,
+                    )
+            _schedule_security_email(
+                self.email_notifier,
+                self._defense_tasks,
+                rule='auto_under_attack_on',
+                ip=ip,
+                method=method,
+                path=path,
+                forensics=forensics,
+                summary_note='已自動為 wcy.hk 全域開啟 Cloudflare Under Attack Mode（15 分鐘無新異常將自動解除）。',
+            )
 
     async def _log_security_incident(self, *, ip: str, rule: str, method: str, path: str,
                                       forensics: dict[str, str]) -> None:
@@ -178,6 +219,16 @@ class CloudBoundary:
                     path=path,
                     **forensics,
                 )
+        if rule not in ('auto_under_attack_on', 'auto_under_attack_off'):
+            _schedule_security_email(
+                self.email_notifier,
+                self._defense_tasks,
+                rule=rule,
+                ip=ip,
+                method=method,
+                path=path,
+                forensics=forensics,
+            )
         if (
             self.auto_defense is not None
             and rule not in ('auto_under_attack_on', 'auto_under_attack_off')
@@ -379,7 +430,7 @@ class CloudServiceBodyLimit(ServiceBodyLimitMiddleware):
 def create_app(services, verifier, *, origin, model_client=None, voice_client=None, quota_client=None,
                storage_acceptance=False, web_assets=None, maintenance=None, release_probe=None, site_access=None,
                presentation=None, operations=None, vroid_client=None, extra_origins=None, rate_limiter=None,
-               trust_cf_headers=None, auto_defense=None):
+               trust_cf_headers=None, auto_defense=None, email_notifier=None):
     if (not isinstance(services, CloudServices) or services.closed
             or not isinstance(verifier, GoogleIdentityVerifier) or type(storage_acceptance) is not bool):
         raise ValueError('explicit_open_cloud_services_and_google_verifier_required')
@@ -499,15 +550,25 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
                             break
                         if active_defense.should_relax():
                             ok = await active_defense.set_security_level('medium')
-                            if ok and app.state.security_log is not None:
-                                with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
-                                    await run_in_threadpool(
-                                        app.state.security_log.record,
-                                        ip='cloudflare-auto',
-                                        rule='auto_under_attack_off',
-                                        method='PATCH',
-                                        path='/settings/security_level',
-                                    )
+                            if ok:
+                                if app.state.security_log is not None:
+                                    with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
+                                        await run_in_threadpool(
+                                            app.state.security_log.record,
+                                            ip='cloudflare-auto',
+                                            rule='auto_under_attack_off',
+                                            method='PATCH',
+                                            path='/settings/security_level',
+                                        )
+                                _schedule_security_email(
+                                    active_email_notifier,
+                                    app.state.alert_tasks,
+                                    rule='auto_under_attack_off',
+                                    ip='cloudflare-auto',
+                                    method='PATCH',
+                                    path='/settings/security_level',
+                                    summary_note='已連續 15 分鐘無新異常，自動將 Cloudflare 恢復至一般防護（medium）。',
+                                )
                 relax_task = asyncio.create_task(defense_relax_loop())
                 async def stop_relax():
                     relax_task.cancel()
@@ -534,6 +595,13 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
         api_token=os.environ.get('NEIGHBOUR_CF_AUTO_DEFENSE_TOKEN', ''),
     )
     app.state.auto_defense = active_defense
+    active_email_notifier = email_notifier if email_notifier is not None else SecurityEmailNotifier(
+        webhook_url=os.environ.get('NEIGHBOUR_ALERT_WEBHOOK_URL', ''),
+        webhook_secret=os.environ.get('NEIGHBOUR_ALERT_WEBHOOK_SECRET', ''),
+        recipients=os.environ.get('NEIGHBOUR_ALERT_TO', ''),
+    )
+    app.state.email_notifier = active_email_notifier
+    app.state.alert_tasks = set()
     if operations is not None:
         from deploy.cloud.case_photo import router as case_photo_router
         from deploy.cloud.patrol_planner import planning_router
@@ -550,6 +618,7 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
                 visitor_analytics=app.state.visitor_analytics,
                 origin=origin,
                 auto_defense=active_defense,
+                email_notifier=active_email_notifier,
             )
         )
         patrol_ingest = PatrolIngest(services, operations)
@@ -607,9 +676,20 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
                 try:
                     result = await run_in_threadpool(lambda: site_access.login(payload.password))
                 except HTTPException:
+                    client_host = str(getattr(getattr(request, 'client', None), 'host', '') or '')
+                    ip = extract_client_ip_from_headers(request.headers.get, client_host, trust_cf_headers=trust_cf_headers)
+                    forensics = {
+                        'user_agent': request.headers.get('user-agent', ''),
+                        'cf_ray': request.headers.get('cf-ray', ''),
+                        'cf_country': request.headers.get('cf-ipcountry', ''),
+                        'xff_chain': request.headers.get('x-forwarded-for', ''),
+                        'accept_language': request.headers.get('accept-language', ''),
+                        'sec_ch_ua_platform': request.headers.get('sec-ch-ua-platform', ''),
+                        'sec_ch_ua_model': request.headers.get('sec-ch-ua-model', ''),
+                        'host': request.headers.get('host', ''),
+                        'origin': request.headers.get('origin', ''),
+                    }
                     if app.state.security_log is not None:
-                        client_host = str(getattr(getattr(request, 'client', None), 'host', '') or '')
-                        ip = extract_client_ip_from_headers(request.headers.get, client_host, trust_cf_headers=trust_cf_headers)
                         with suppress(OSError, sqlite3.Error, RuntimeError, ValueError):
                             await run_in_threadpool(
                                 app.state.security_log.record,
@@ -617,16 +697,17 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
                                 rule='login_fail',
                                 method='POST',
                                 path=ACCESS_PATH,
-                                user_agent=request.headers.get('user-agent', ''),
-                                cf_ray=request.headers.get('cf-ray', ''),
-                                cf_country=request.headers.get('cf-ipcountry', ''),
-                                xff_chain=request.headers.get('x-forwarded-for', ''),
-                                accept_language=request.headers.get('accept-language', ''),
-                                sec_ch_ua_platform=request.headers.get('sec-ch-ua-platform', ''),
-                                sec_ch_ua_model=request.headers.get('sec-ch-ua-model', ''),
-                                host=request.headers.get('host', ''),
-                                origin=request.headers.get('origin', ''),
+                                **forensics,
                             )
+                    _schedule_security_email(
+                        active_email_notifier,
+                        app.state.alert_tasks,
+                        rule='login_fail',
+                        ip=ip,
+                        method='POST',
+                        path=ACCESS_PATH,
+                        forensics=forensics,
+                    )
                     raise
             return JSONResponse(result, headers={'Cache-Control': 'no-store'})
     app.include_router(timing_router(resident_request=verified_resident_request, timings=app.state.browser_timings))
@@ -655,6 +736,7 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
                        '/api/v1/service-desk/security/rate-limits',
                        '/api/v1/service-desk/security/evidence.json',
                        '/api/v1/service-desk/security/evidence.csv',
+                       '/api/v1/service-desk/security/test-alert',
                    )
                    or request.url.path.startswith(REVIEWED_MODELS_PATH)
                    or request.url.path in ('/api/v1/events.csv', QUOTA_PATH, '/api/v1/governance/audit', PRESENTATION_STAFF_PATH) or staff_path(request.url.path))
@@ -771,4 +853,5 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
                          web_assets=web_assets, maintenance=maintenance, site_access=site_access,
                          patrol_ingest=patrol_ingest, extra_origins=extra_origins,
                          rate_limiter=active_limiter, security_log=app.state.security_log,
-                         trust_cf_headers=trust_cf_headers, auto_defense=active_defense)
+                         trust_cf_headers=trust_cf_headers, auto_defense=active_defense,
+                         email_notifier=active_email_notifier)

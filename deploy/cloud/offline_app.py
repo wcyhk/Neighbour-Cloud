@@ -918,6 +918,12 @@ def create_offline_platform(
                 'escalated_at_utc': '',
                 'last_incident_at_utc': '',
             },
+            'email_alert': {
+                'configured': False,
+                'recipients_count': 0,
+                'sent_today': 0,
+                'last_sent_at_utc': '',
+            },
             'events': [],
         }
 
@@ -930,6 +936,11 @@ def create_offline_platform(
     def offline_export_evidence_csv():
         require_staff()
         raise HTTPException(503, '目前為本機離線模式，連線至雲端後可匯出防竄改取證報告。')
+
+    @app.post('/api/v1/service-desk/security/test-alert')
+    def offline_test_security_alert():
+        require_staff()
+        raise HTTPException(503, '目前為本機離線模式，連線至雲端後可測試告警電郵。')
 
     @app.post(TRANSCRIPTION_PATH)
     async def offline_transcription(request: Request):
@@ -1188,6 +1199,7 @@ def create_offline_platform(
                 '/api/v1/service-desk/security/rate-limits',
                 '/api/v1/service-desk/security/evidence.json',
                 '/api/v1/service-desk/security/evidence.csv',
+                '/api/v1/service-desk/security/test-alert',
             )
             or req_path in ('/api/v1/events.csv', QUOTA_PATH, PRESENTATION_STAFF_PATH)
             or staff_path(req_path)

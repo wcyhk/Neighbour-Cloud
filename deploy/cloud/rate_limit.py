@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import io
 import math
+import re
 import threading
 import time
 from collections import deque
@@ -300,6 +301,229 @@ class CloudflareAutoDefense:
                 'under_attack_active': self._under_attack_active,
                 'escalated_at_utc': _format_utc_ms(self._escalated_at_ms) if self._escalated_at_ms else '',
                 'last_incident_at_utc': _format_utc_ms(self._last_incident_ms) if self._last_incident_ms else '',
+            }
+
+
+_GAS_PREFIX = 'https://script.google.com/macros/s/'
+_EMAIL_RE = re.compile(r'^[^@\s<>]{1,64}@[^@\s<>]{1,128}\.[^@\s<>]{2,32}$')
+_RULE_LABELS = {
+    'auto_under_attack_on': '已自動開啟 Cloudflare Under Attack Mode',
+    'auto_under_attack_off': '已自動解除 Under Attack Mode（恢復一般防護）',
+    'login_fail': '管理員口令猜測失敗（撞密碼嘗試）',
+    'auth_fail': '連續無效憑證（401）鎖定',
+    'host_origin_reject': '非法跨站／Host 腳本攻擊（403）',
+    'access': '頻繁索取訪客通行（429）',
+    'chat': '高頻對話請求（429）',
+    'transcription': '高頻語音轉錄請求（429）',
+    'voice': '高頻語音合成串流請求（429）',
+    'visit': '高頻訪客統計寫入（429）',
+    'api_burst': 'API 整體突發洪水（429）',
+}
+
+
+def _parse_recipients(raw: Any) -> tuple[str, ...]:
+    if isinstance(raw, str):
+        candidates = re.split(r'[,;]', raw)
+    elif isinstance(raw, (list, tuple, set)):
+        candidates = list(raw)
+    else:
+        return ()
+    seen: list[str] = []
+    for item in candidates:
+        addr = sanitize_text(str(item or ''), 160)
+        if addr and _EMAIL_RE.fullmatch(addr) and addr not in seen:
+            seen.append(addr)
+    return tuple(seen)
+
+
+class SecurityEmailNotifier:
+    """Rate-limited HTTPS email alerts via Google Apps Script Web App (avoids SMTP ports)."""
+
+    def __init__(
+        self,
+        webhook_url: str = '',
+        webhook_secret: str = '',
+        recipients: Any = '',
+        *,
+        cooldown_seconds: float = 900.0,
+        window_seconds: float = 60.0,
+        login_fail_threshold: int = 2,
+        burst_threshold: int = 5,
+        max_daily_emails: int = 40,
+        now=None,
+        now_ms=None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        clean_url = str(webhook_url or '').strip()
+        self.webhook_url = (
+            clean_url
+            if (clean_url.startswith(_GAS_PREFIX) and len(clean_url) <= 512 and not any(c.isspace() for c in clean_url))
+            else ''
+        )
+        clean_secret = str(webhook_secret or '').strip()
+        self.webhook_secret = clean_secret if len(clean_secret) >= 16 else ''
+        self.recipients = _parse_recipients(recipients)
+        self.cooldown_seconds = cooldown_seconds
+        self.window_seconds = window_seconds
+        self.login_fail_threshold = login_fail_threshold
+        self.burst_threshold = burst_threshold
+        self.max_daily_emails = max_daily_emails
+        self.now = now or time.monotonic
+        self.now_ms = now_ms or (lambda: int(time.time() * 1000))
+        self.transport = transport
+        self.lock = threading.RLock()
+        self._hits: dict[str, deque[float]] = {}
+        self._cooldown_until: dict[str, float] = {}
+        self._day_key = ''
+        self._sent_today = 0
+        self._last_sent_ms = 0
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.webhook_url and self.webhook_secret and self.recipients)
+
+    def _sync_day(self, wall_ms: int) -> None:
+        day = datetime.fromtimestamp(wall_ms / 1000, tz=UTC).astimezone(HKT).date().isoformat()
+        if self._day_key != day:
+            self._day_key = day
+            self._sent_today = 0
+
+    def _channel_for_rule(self, rule: str) -> tuple[str, int] | None:
+        if rule == 'auto_under_attack_on':
+            return 'auto_defense:on', 1
+        if rule == 'auto_under_attack_off':
+            return 'auto_defense:off', 1
+        if rule == 'login_fail':
+            return 'login_fail', self.login_fail_threshold
+        if rule in _RULE_LABELS:
+            return 'abuse_burst', self.burst_threshold
+        return None
+
+    def should_notify(self, rule: str, ip: str = '') -> bool:
+        """Check threshold, per-channel cooldown, and daily quota before sending."""
+        _ = ip
+        mapped = self._channel_for_rule(rule)
+        if mapped is None or not self.enabled:
+            return False
+        channel, threshold = mapped
+        stamp = float(self.now())
+        wall_ms = int(self.now_ms())
+        with self.lock:
+            self._sync_day(wall_ms)
+            if self._sent_today >= self.max_daily_emails:
+                return False
+            if stamp < self._cooldown_until.get(channel, 0.0):
+                return False
+            bucket = self._hits.setdefault(channel, deque())
+            cutoff = stamp - self.window_seconds
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            bucket.append(stamp)
+            if len(bucket) < threshold:
+                return False
+            bucket.clear()
+            self._cooldown_until[channel] = stamp + self.cooldown_seconds
+            self._sent_today += 1
+            self._last_sent_ms = wall_ms
+            return True
+
+    async def _post_webhook(self, *, subject: str, body: str) -> bool:
+        if not self.enabled:
+            return False
+        payload = {
+            'secret': self.webhook_secret,
+            'to': ','.join(self.recipients),
+            'subject': subject,
+            'body': body,
+        }
+        try:
+            async with httpx.AsyncClient(
+                transport=self.transport,
+                follow_redirects=True,
+                trust_env=False,
+                timeout=10.0,
+            ) as client:
+                resp = await client.post(self.webhook_url, json=payload)
+                if resp.status_code != 200:
+                    return False
+                data = resp.json()
+                return bool(isinstance(data, dict) and data.get('ok') is True)
+        except (httpx.HTTPError, ValueError, OSError):
+            return False
+
+    async def send_alert(
+        self,
+        *,
+        rule: str,
+        ip: str,
+        method: str,
+        path: str,
+        forensics: dict[str, str] | None = None,
+        summary_note: str = '',
+    ) -> bool:
+        """Send a formatted Traditional Chinese security alert email via Apps Script."""
+        if not self.enabled:
+            return False
+        wall_ms = int(self.now_ms())
+        utc_iso = _format_utc_ms(wall_ms)
+        hkt_str = datetime.fromtimestamp(wall_ms / 1000, tz=UTC).astimezone(HKT).strftime('%Y-%m-%d %H:%M:%S')
+        meta = forensics or {}
+        rule_label = _RULE_LABELS.get(rule, sanitize_text(rule, 40) or '異常安全事件')
+        clean_ip = sanitize_text(ip or 'unknown', 64) or 'unknown'
+        subject = f'【鄰伴安全告警】{rule_label}（{clean_ip}）'
+        lines = [
+            f'事件類型：{rule_label}（{rule}）',
+            f'時間（香港）：{hkt_str}',
+            f'時間（UTC）：{utc_iso}',
+            f'來源 IP：{clean_ip}',
+            f'目標請求：{sanitize_text(method, 12).upper()} {sanitize_text(path, 160)}',
+            f"CF-Ray：{sanitize_text(meta.get('cf_ray', ''), 48) or '—'}（地區：{sanitize_text(meta.get('cf_country', ''), 8) or '—'}）",
+            f"XFF 代理鏈：{sanitize_text(meta.get('xff_chain', ''), 160) or '—'}",
+            f"User-Agent：{sanitize_text(meta.get('user_agent', ''), 160) or '—'}",
+        ]
+        if summary_note:
+            lines.append(f'備註：{sanitize_text(summary_note, 200)}')
+        lines.extend([
+            '',
+            '管理工作台查看與匯出防竄改取證包：',
+            'https://neighbour.wcy.hk/cloud/admin#panel-usage',
+        ])
+        return await self._post_webhook(subject=subject, body='\n'.join(lines))
+
+    async def send_test_alert(self) -> bool:
+        """Send an on-demand staff verification email without triggering incident cooldown."""
+        if not self.enabled:
+            return False
+        wall_ms = int(self.now_ms())
+        with self.lock:
+            self._sync_day(wall_ms)
+            if self._sent_today >= self.max_daily_emails:
+                return False
+            self._sent_today += 1
+            self._last_sent_ms = wall_ms
+        hkt_str = datetime.fromtimestamp(wall_ms / 1000, tz=UTC).astimezone(HKT).strftime('%Y-%m-%d %H:%M:%S')
+        utc_iso = _format_utc_ms(wall_ms)
+        subject = '【鄰伴安全測試】自動電郵告警連線正常'
+        body = '\n'.join([
+            '這是一封由鄰伴智慧社區平台主動寄出的測試安全告警電郵。',
+            f'時間（香港）：{hkt_str}',
+            f'時間（UTC）：{utc_iso}',
+            '',
+            '當偵測到管理員口令猜測失敗、高頻限流異常，或自動啟動 Cloudflare Under Attack Mode 時，系統會主動寄信至此信箱。',
+            'https://neighbour.wcy.hk/cloud/admin#panel-usage',
+        ])
+        return await self._post_webhook(subject=subject, body=body)
+
+    def status(self) -> dict[str, Any]:
+        """Return non-secret alert status for the staff workbench."""
+        wall_ms = int(self.now_ms())
+        with self.lock:
+            self._sync_day(wall_ms)
+            return {
+                'configured': self.enabled,
+                'recipients_count': len(self.recipients),
+                'sent_today': self._sent_today,
+                'last_sent_at_utc': _format_utc_ms(self._last_sent_ms) if self._last_sent_ms else '',
             }
 
 
@@ -689,8 +913,9 @@ def security_router(
     visitor_analytics=None,
     origin: str = '',
     auto_defense: CloudflareAutoDefense | None = None,
+    email_notifier: SecurityEmailNotifier | None = None,
 ) -> APIRouter:
-    """Staff-only read-only endpoints for rate-limit & forensic evidence inspection/export."""
+    """Staff-only endpoints for rate-limit, forensic export, and email alert testing."""
     router = APIRouter()
 
     @router.get('/api/v1/service-desk/security/rate-limits')
@@ -708,7 +933,22 @@ def security_router(
             if auto_defense is not None
             else {'configured': False, 'under_attack_active': False, 'escalated_at_utc': '', 'last_incident_at_utc': ''}
         )
+        report['email_alert'] = (
+            email_notifier.status()
+            if email_notifier is not None
+            else {'configured': False, 'recipients_count': 0, 'sent_today': 0, 'last_sent_at_utc': ''}
+        )
         return report
+
+    @router.post('/api/v1/service-desk/security/test-alert')
+    async def send_test_security_alert():
+        require_staff()
+        if email_notifier is None or not email_notifier.enabled:
+            raise HTTPException(503, '尚未完成安全告警電郵設定。')
+        ok = await email_notifier.send_test_alert()
+        if not ok:
+            raise HTTPException(502, '告警電郵測試寄送失敗，請檢查 Google Apps Script 連線。')
+        return {'sent': True, 'status': email_notifier.status()}
 
     @router.get('/api/v1/service-desk/security/evidence.json')
     async def export_evidence_json(

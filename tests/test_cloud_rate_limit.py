@@ -22,6 +22,7 @@ from deploy.cloud.rate_limit import (
     RateLimiter,
     RateLimitRule,
     SecurityAuditLog,
+    SecurityEmailNotifier,
     format_evidence_csv,
     verify_evidence_bundle,
 )
@@ -44,6 +45,7 @@ CUSTOM_ORIGIN = 'https://neighbour.wcy.hk'
 
 
 def _make_ops(tmp_path):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(tmp_path / 'ops.sqlite3', check_same_thread=False)
     migrate_operations(db)
     return db, Operations(db, b'e' * 32)
@@ -59,6 +61,7 @@ def _open_test_cloud(
     extra_origins=None,
     trust_cf_headers=None,
     site_access=None,
+    email_notifier=None,
 ):
     profile = seeded[0]
     services = open_services(profile, signing_key_loader=lambda: test_cloud_bootstrap.KEY)
@@ -86,6 +89,7 @@ def _open_test_cloud(
         extra_origins=extra_origins,
         trust_cf_headers=trust_cf_headers,
         site_access=site_access,
+        email_notifier=email_notifier,
     )
     staff_headers = {'Authorization': 'Bearer ' + test_cloud_google_identity.token(keys), 'Origin': ORIGIN}
     resident_headers = {
@@ -370,6 +374,7 @@ def test_offline_app_security_endpoints_fallback(tmp_path):
         assert listed.status_code == 200 and listed.json()['offline'] is True
         assert client.get('/api/v1/service-desk/security/evidence.json', headers=headers).status_code == 503
         assert client.get('/api/v1/service-desk/security/evidence.csv', headers=headers).status_code == 503
+        assert client.post('/api/v1/service-desk/security/test-alert', headers={'Origin': origin, **headers}).status_code == 503
 
 
 def test_cloudflare_auto_defense_escalation_relaxation_and_fault_tolerance():
@@ -441,3 +446,120 @@ def test_cloudflare_auto_defense_escalation_relaxation_and_fault_tolerance():
     assert unconfigured.record_incident('198.51.100.6') == ''
     assert asyncio.run(unconfigured.set_security_level('under_attack')) is False
     assert len(calls) == 3
+
+
+def test_security_email_notifier_allowlist_channels_cooldown_and_quota():
+    sent_payloads = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent_payloads.append(json.loads(request.content.decode('utf-8')))
+        return httpx.Response(200, json={'ok': True})
+
+    # Rejects non-Google-Apps-Script URLs to prevent SSRF.
+    bad_url = SecurityEmailNotifier(
+        webhook_url='https://evil.example/hook',
+        webhook_secret='secret-token-at-least-16-chars',
+        recipients='wongchunyuen1@gmail.com',
+        transport=httpx.MockTransport(handler),
+    )
+    assert bad_url.enabled is False
+    assert bad_url.should_notify('auto_under_attack_on', '198.51.100.1') is False
+
+    clock = [2000.0]
+    wall_ms = [1_766_000_000_000]
+    notifier = SecurityEmailNotifier(
+        webhook_url='https://script.google.com/macros/s/AKfycbTestWebhook123/exec',
+        webhook_secret='super-secret-webhook-key-999',
+        recipients='wongchunyuen1@gmail.com, cywong@twghfwfts.edu.hk',
+        cooldown_seconds=900.0,
+        window_seconds=60.0,
+        login_fail_threshold=2,
+        burst_threshold=5,
+        max_daily_emails=5,
+        now=lambda: clock[0],
+        now_ms=lambda: wall_ms[0],
+        transport=httpx.MockTransport(handler),
+    )
+    assert notifier.enabled is True
+    assert notifier.status()['recipients_count'] == 2
+
+    # 1. auto_under_attack_on triggers immediately; auto_under_attack_off has an independent channel.
+    assert notifier.should_notify('auto_under_attack_on', '198.51.100.10') is True
+    assert notifier.should_notify('auto_under_attack_on', '198.51.100.11') is False  # cooled down
+    assert notifier.should_notify('auto_under_attack_off', 'cloudflare-auto') is True
+
+    # 2. login_fail triggers at 2 attempts, then cools down for 15 minutes.
+    assert notifier.should_notify('login_fail', '198.51.100.20') is False
+    assert notifier.should_notify('login_fail', '198.51.100.20') is True
+    assert notifier.should_notify('login_fail', '198.51.100.20') is False
+
+    # 3. abuse_burst triggers at 5 hits, then cools down.
+    for _ in range(4):
+        assert notifier.should_notify('chat', '198.51.100.30') is False
+    assert notifier.should_notify('auth_fail', '198.51.100.30') is True
+    assert notifier.should_notify('host_origin_reject', '198.51.100.30') is False
+
+    # Send formatted alert and verify payload.
+    assert asyncio.run(
+        notifier.send_alert(
+            rule='login_fail',
+            ip='198.51.100.20',
+            method='POST',
+            path='/api/v1/resident/access',
+            forensics={'cf_ray': 'ray-999', 'cf_country': 'HK'},
+        )
+    ) is True
+    assert len(sent_payloads) == 1
+    assert sent_payloads[0]['to'] == 'wongchunyuen1@gmail.com,cywong@twghfwfts.edu.hk'
+    assert sent_payloads[0]['secret'] == 'super-secret-webhook-key-999'
+    assert '198.51.100.20' in sent_payloads[0]['body']
+
+    # Daily quota max_daily_emails=5: already sent 4 counted via should_notify; 1 left for send_test_alert.
+    assert asyncio.run(notifier.send_test_alert()) is True
+    assert notifier.status()['sent_today'] == 5
+    # Quota exhausted -> further alerts & tests blocked until next HKT day.
+    clock[0] += 1000.0
+    assert notifier.should_notify('auto_under_attack_on', '198.51.100.99') is False
+    assert asyncio.run(notifier.send_test_alert()) is False
+
+    # Advance 24h (next HKT day) -> quota resets cleanly.
+    wall_ms[0] += 86_400_000
+    assert notifier.should_notify('auto_under_attack_on', '198.51.100.99') is True
+
+
+def test_http_app_test_alert_endpoint_auth_and_status(seeded, keys, monkeypatch, tmp_path):
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content.decode('utf-8')))
+        return httpx.Response(200, json={'ok': True})
+
+    notifier = SecurityEmailNotifier(
+        webhook_url='https://script.google.com/macros/s/AKfycbTestAppEndPoint/exec',
+        webhook_secret='another-valid-secret-key-1234',
+        recipients='wongchunyuen1@gmail.com',
+        transport=httpx.MockTransport(handler),
+    )
+    ctx_unconfigured = _open_test_cloud(seeded, keys, monkeypatch, tmp_path / 'a')
+    ctx_configured = _open_test_cloud(seeded, keys, monkeypatch, tmp_path / 'b', email_notifier=notifier)
+    try:
+        with TestClient(ctx_unconfigured.app, base_url=ORIGIN, client=('10.0.0.2', 1234)) as b_unconf:
+            assert b_unconf.post('/api/v1/service-desk/security/test-alert', headers={'Origin': ORIGIN}).status_code == 401
+            assert b_unconf.post('/api/v1/service-desk/security/test-alert', headers=ctx_unconfigured.resident).status_code == 403
+            assert b_unconf.post('/api/v1/service-desk/security/test-alert', headers=ctx_unconfigured.staff).status_code == 503
+
+        with TestClient(ctx_configured.app, base_url=ORIGIN, client=('10.0.0.2', 1234)) as b_conf:
+            res = b_conf.post('/api/v1/service-desk/security/test-alert', headers=ctx_configured.staff)
+            assert res.status_code == 200
+            assert res.json()['sent'] is True
+            assert res.json()['status']['configured'] is True
+            assert 'another-valid-secret-key-1234' not in res.text
+            assert 'AKfycbTestAppEndPoint' not in res.text
+            assert len(sent) == 1
+    finally:
+        ctx_unconfigured.services.close()
+        ctx_unconfigured.db.close()
+        ctx_configured.services.close()
+        ctx_configured.db.close()
+        asyncio.run(ctx_unconfigured.client_http.aclose())
+        asyncio.run(ctx_configured.client_http.aclose())
