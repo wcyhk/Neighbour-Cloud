@@ -1,15 +1,19 @@
 """Per-IP API rate limiting and 90-day signed security incident forensics backed by Operations."""
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import hmac
 import io
+import ipaddress
 import math
 import re
+import sqlite3
 import threading
 import time
 from collections import deque
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -19,7 +23,13 @@ from fastapi import APIRouter, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 
-from deploy.cloud.visitor_analytics import DATE_RE, HKT, RETENTION_DAYS, sanitize_text
+from deploy.cloud.visitor_analytics import (
+    DATE_RE,
+    HKT,
+    RETENTION_DAYS,
+    parse_device_info,
+    sanitize_text,
+)
 
 SECURITY_DAY_NAMESPACE = 'security_rate_limit_day'
 MAX_SECURITY_EVENTS_PER_DAY = 500
@@ -303,6 +313,24 @@ class CloudflareAutoDefense:
                 'last_incident_at_utc': _format_utc_ms(self._last_incident_ms) if self._last_incident_ms else '',
             }
 
+    def recent_window_summary(self) -> dict[str, Any]:
+        """Return live sliding-window attack tally without revealing credentials."""
+        stamp = float(self.now())
+        with self.lock:
+            cutoff = stamp - self.window_seconds
+            while self._hits and self._hits[0][0] <= cutoff:
+                self._hits.popleft()
+            return {
+                'configured': self.enabled,
+                'under_attack_active': self._under_attack_active,
+                'recent_incidents': len(self._hits),
+                'recent_unique_ips': len({item_ip for _ts, item_ip in self._hits}),
+                'trigger_threshold': self.trigger_threshold,
+                'unique_ip_threshold': self.unique_ip_threshold,
+                'window_seconds': int(self.window_seconds),
+                'relax_minutes': max(1, round(self.relax_seconds / 60)),
+            }
+
 
 _GAS_PREFIX = 'https://script.google.com/macros/s/'
 _EMAIL_RE = re.compile(r'^[^@\s<>]{1,64}@[^@\s<>]{1,128}\.[^@\s<>]{2,32}$')
@@ -319,6 +347,279 @@ _RULE_LABELS = {
     'visit': '高頻訪客統計寫入（429）',
     'api_burst': 'API 整體突發洪水（429）',
 }
+
+_COUNTRY_NAMES = {
+    'HK': '香港',
+    'MO': '澳門',
+    'TW': '台灣',
+    'CN': '中國內地',
+    'SG': '新加坡',
+    'JP': '日本',
+    'KR': '南韓',
+    'US': '美國',
+    'CA': '加拿大',
+    'GB': '英國',
+    'DE': '德國',
+    'FR': '法國',
+    'NL': '荷蘭',
+    'AU': '澳洲',
+    'IN': '印度',
+    'RU': '俄羅斯',
+    'VN': '越南',
+    'TH': '泰國',
+    'MY': '馬來西亞',
+    'PH': '菲律賓',
+    'ID': '印尼',
+    'T1': 'Tor 匿名網路',
+    'XX': '未知地區',
+}
+
+_CF_POP_NAMES = {
+    'HKG': '香港',
+    'SIN': '新加坡',
+    'TPE': '台北',
+    'KHH': '高雄',
+    'NRT': '東京',
+    'KIX': '大阪',
+    'ICN': '首爾',
+    'LAX': '洛杉磯',
+    'SJC': '聖荷西',
+    'IAD': '華盛頓',
+    'LHR': '倫敦',
+    'FRA': '法蘭克福',
+    'AMS': '阿姆斯特丹',
+    'SYD': '雪梨',
+}
+
+_AUTOMATED_TOOL_PATTERNS = (
+    'curl',
+    'wget',
+    'python-requests',
+    'python-urllib',
+    'httpx',
+    'aiohttp',
+    'go-http-client',
+    'java/',
+    'okhttp',
+    'wrk',
+    'apachebench',
+    'ab/',
+    'hey/',
+    'k6/',
+    'locust',
+    'jmeter',
+    'vegeta',
+    'siege',
+    'nuclei',
+    'sqlmap',
+    'nikto',
+    'nmap',
+    'masscan',
+    'zgrab',
+    'scrapy',
+    'headlesschrome',
+    'playwright',
+    'puppeteer',
+    'selenium',
+)
+
+_CLOUD_HOSTING_KEYWORDS = (
+    'amazon',
+    'aws',
+    'google',
+    'microsoft',
+    'azure',
+    'digitalocean',
+    'linode',
+    'akamai',
+    'vultr',
+    'hetzner',
+    'alibaba',
+    'aliyun',
+    'tencent',
+    'oracle',
+    'ovh',
+    'choopa',
+    'cloudflare',
+    'fastly',
+    'scaleway',
+    'leaseweb',
+    'contabo',
+)
+
+_THREAT_PROFILES: dict[str, dict[str, str]] = {
+    'auto_under_attack_on': {
+        'severity': '嚴重',
+        'title': '偵測持續性攻擊，已全自動升級 Cloudflare 防護',
+        'explain': '60 秒內累積異常請求或來源 IP 達到自動升級門檻，系統判斷正遭遇高頻洪水或分散式試探攻擊。',
+        'backend_action': '已全自動呼叫 Cloudflare API 將整個 wcy.hk 網域（含個人主頁與鄰伴）切換至 Under Attack Mode，所有訪客必須先通過五秒盾驗證。',
+        'recommendation': '目前雙重自動防禦已全開，建議先開啟工作台「用量與額度」檢視近分鐘流量，若持續惡化可一鍵匯出防竄改取證 JSON。',
+    },
+    'auto_under_attack_off': {
+        'severity': '已解除',
+        'title': '連續 15 分鐘無新異常，已自動解除 Under Attack Mode',
+        'explain': '攻擊高峰已平息，過去 15 分鐘未再偵測到新的限流攔截或認證異常事件。',
+        'backend_action': '已自動呼叫 Cloudflare API 將 wcy.hk 網域恢復為一般標準防護（medium），正常居民與訪客已免除五秒盾等待。',
+        'recommendation': '目前毋須手動操作；建議有空時到工作台「用量與額度」匯出本次事件取證包留底即可。',
+    },
+    'login_fail': {
+        'severity': '高',
+        'title': '管理員口令撞庫／暴力猜測嘗試',
+        'explain': '同一來源連續輸入錯誤口令嘗試登入，疑似人手試探或自動化腳本暴力撞密碼。',
+        'backend_action': '已拒絕所有錯誤口令請求（未儲存密碼明文）並記入 90 日安全取證日誌，若進一步達限流或錯誤門檻將自動鎖定該 IP。',
+        'recommendation': '若該 IP 非您本人或同校職員測試，建議於工作台確認是否需要封鎖或留存取證；如屬同場地職員誤輸入請放心。',
+    },
+    'auth_fail': {
+        'severity': '高',
+        'title': '連續無效憑證嘗試（已觸發 IP 認證鎖定）',
+        'explain': '來源在 60 秒內持續以無效 Token 或未登入狀態試探受保護 API（累積達 401 門檻），疑似爬蟲掃描或憑證試探。',
+        'backend_action': '已將該來源 IP 暫時鎖定 60 秒，期間所有需認證請求一律直接擋下並列入自動升級監察。',
+        'recommendation': '無效憑證已被後端擋截，系統會自動監察是否需要進一步觸發 Cloudflare 五秒盾，目前無須人工干預。',
+    },
+    'host_origin_reject': {
+        'severity': '中',
+        'title': '非法跨站／偽造 Host 或 Origin 請求（403 攔截）',
+        'explain': '來源以偽造的 Host／Origin 標頭或缺少同源標頭直接呼叫後端狀態變更 API，常見於跨站腳本試探或直接打源站腳本。',
+        'backend_action': '邊緣界線已直接拒絕（HTTP 403）並記錄超過 15 次違規之來源資訊與代理鏈。',
+        'recommendation': '同源檢查已完全擋下未經授權的外部請求，建議留意是否同時出現高頻攻擊。',
+    },
+    'access': {
+        'severity': '中',
+        'title': '頻繁索取訪客通行（疑似刷口令／入口洪峰）',
+        'explain': '來源在 60 秒內密集請求訪客登入端點並觸發 429 限流上限，可能影響正常入口回應。',
+        'backend_action': '已對該來源實施滑動視窗限流（HTTP 429＋Retry-After），保護 Turso 資料庫與登入路徑。',
+        'recommendation': '若為活動現場共用 Wi-Fi 多人同時掃碼請持續觀察；若非現場活動時段則屬異常試探，可於工作台查看來源裝置關聯。',
+    },
+    'chat': {
+        'severity': '中',
+        'title': 'AI 對話高頻刷流量（疑似 CC／額度耗盡攻擊）',
+        'explain': '來源在短時間內超額狂打對話 API，意圖消耗 Cloudflare Gemma 免費額度或拖慢單實例回應。',
+        'backend_action': '已於對話模型呼叫前直接攔截（HTTP 429），保護 AI 免費額度完全不被耗盡。',
+        'recommendation': '限流已成功保住 AI 額度，目前無須手動操作；若攻擊者換多個 IP 輪番打擊，系統會自動開啟 Cloudflare 五秒盾。',
+    },
+    'transcription': {
+        'severity': '中',
+        'title': '高頻語音轉錄請求（疑似消耗 STT 額度）',
+        'explain': '來源在 60 秒內超額上傳或請求語音轉錄 API，意圖擠佔 Whisper 免費運算配額。',
+        'backend_action': '已於轉錄執行前攔截超額請求（HTTP 429），避免不必要的外呼與資源消耗。',
+        'recommendation': '超額請求已被阻斷，目前毋須出手；可稍後於工作台檢查是否有同一現場正常裝置誤觸。',
+    },
+    'voice': {
+        'severity': '中',
+        'title': '高頻語音合成串流請求（疑似消耗 TTS 配額）',
+        'explain': '來源密集呼叫語音朗讀／串流 API，可能試圖耗盡 Azure 曉曼免費語音額度。',
+        'backend_action': '已對該來源實施 HTTP 429 限流攔截，保障正常居民朗讀服務不受影響。',
+        'recommendation': 'TTS 配額已受保護，若出現連續爆發系統將自動協調 Cloudflare 升級防護。',
+    },
+    'visit': {
+        'severity': '中',
+        'title': '高頻偽造訪客統計寫入（429 攔截）',
+        'explain': '來源密集重複呼叫訪客登記端點，疑似試圖灌水訪客統計或填滿儲存空間。',
+        'backend_action': '已直接限流攔截超額寫入（HTTP 429），避免污染 90 日訪客統計紀錄。',
+        'recommendation': '假流量已被阻擋在統計庫之外，建議稍後檢視近期異常來源清單。',
+    },
+    'api_burst': {
+        'severity': '高',
+        'title': 'API 整體突發洪水（疑似自動化 CC／DDoS 壓力測試）',
+        'explain': '來源在 60 秒內對系統整體 API 發出超過總量上限的密集請求（超過 240 req/min），屬於典型的應用程式層壓力測試或洪水攻擊。',
+        'backend_action': '已對該來源全面啟動 HTTP 429 總量熔斷，並同步納入自動升級 Cloudflare Under Attack Mode 計數。',
+        'recommendation': '如非授權測試，建議於工作台「用量與額度」匯出簽章取證 JSON 與 CSV 以便追查或向主辦單位舉證。',
+    },
+}
+
+
+def _format_country(code: str) -> str:
+    clean = sanitize_text(code or '', 8).upper()
+    if not clean:
+        return '未提供'
+    zh = _COUNTRY_NAMES.get(clean, '')
+    return f'{zh}（{clean}）' if zh else clean
+
+
+def _extract_cf_pop(cf_ray: str) -> str:
+    clean = sanitize_text(cf_ray or '', 48)
+    if '-' not in clean:
+        return '—'
+    pop = clean.rsplit('-', 1)[-1].upper()
+    if not pop:
+        return '—'
+    zh = _CF_POP_NAMES.get(pop, '')
+    return f'{zh}節點（{pop}）' if zh else f'{pop} 節點'
+
+
+def _classify_client(forensics: dict[str, str]) -> tuple[str, str]:
+    ua = sanitize_text(forensics.get('user_agent', ''), 240)
+    if not ua:
+        return '極高機率為自動化腳本或掃描器（未帶瀏覽器 User-Agent）', '未提供 User-Agent'
+    lower_ua = ua.lower()
+    for pattern in _AUTOMATED_TOOL_PATTERNS:
+        if pattern in lower_ua:
+            label = pattern.rstrip('/')
+            return f'極高機率為自動化腳本／壓測或掃描工具（特徵：{label}）', f'自動化工具（{label}）'
+    info = parse_device_info(
+        user_agent=ua,
+        platform_hint=forensics.get('sec_ch_ua_platform', ''),
+        model_hint=forensics.get('sec_ch_ua_model', ''),
+    )
+    summary = info.get('device_summary') or '未識別裝置'
+    return '一般瀏覽器（或偽裝瀏覽器標頭之程式）', summary
+
+
+def parse_rdap_ip_info(data: dict[str, Any]) -> dict[str, str]:
+    """Extract ISP/organization, CIDR block, country, and hosting heuristic from RDAP JSON."""
+    if not isinstance(data, dict):
+        return {}
+    org = ''
+    entities = data.get('entities')
+    if isinstance(entities, list):
+        for ent in entities:
+            if not isinstance(ent, dict):
+                continue
+            vcard = ent.get('vcardArray')
+            if isinstance(vcard, list) and len(vcard) >= 2 and isinstance(vcard[1], list):
+                for prop in vcard[1]:
+                    if isinstance(prop, list) and len(prop) >= 4 and prop[0] == 'fn':
+                        candidate = sanitize_text(str(prop[3] or ''), 96)
+                        if candidate:
+                            org = candidate
+                            break
+            if org:
+                break
+    net_name = sanitize_text(str(data.get('name') or ''), 64)
+    if not org and net_name:
+        org = net_name
+    cidr = ''
+    cidrs = data.get('cidr0_cidrs')
+    if isinstance(cidrs, list):
+        for item in cidrs:
+            if isinstance(item, dict):
+                prefix = item.get('v4prefix') or item.get('v6prefix')
+                length = item.get('length')
+                if prefix and length is not None:
+                    cidr = sanitize_text(f'{prefix}/{length}', 64)
+                    break
+    if not cidr:
+        start_addr = sanitize_text(str(data.get('startAddress') or ''), 48)
+        end_addr = sanitize_text(str(data.get('endAddress') or ''), 48)
+        if start_addr and end_addr:
+            cidr = f'{start_addr} - {end_addr}'
+    country = sanitize_text(str(data.get('country') or ''), 8).upper()
+    combined = f'{org} {net_name}'.lower()
+    if any(kw in combined for kw in _CLOUD_HOSTING_KEYWORDS):
+        network_type = '疑似雲端伺服器／機房 IP（非一般家用寬頻）'
+    elif org or cidr:
+        network_type = '一般電訊商／機構寬頻網路'
+    else:
+        network_type = '未識別'
+    if not (org or cidr or country):
+        return {}
+    return {
+        'org': org or '未列明',
+        'net_name': net_name,
+        'cidr': cidr or '—',
+        'country': country,
+        'network_type': network_type,
+    }
 
 
 def _parse_recipients(raw: Any) -> tuple[str, ...]:
@@ -353,6 +654,12 @@ class SecurityEmailNotifier:
         now=None,
         now_ms=None,
         transport: httpx.AsyncBaseTransport | None = None,
+        security_log: SecurityAuditLog | None = None,
+        visitor_analytics: Any = None,
+        auto_defense: CloudflareAutoDefense | None = None,
+        rate_limiter: RateLimiter | None = None,
+        enable_rdap: bool = False,
+        rdap_timeout: float = 2.5,
     ):
         clean_url = str(webhook_url or '').strip()
         self.webhook_url = (
@@ -371,12 +678,37 @@ class SecurityEmailNotifier:
         self.now = now or time.monotonic
         self.now_ms = now_ms or (lambda: int(time.time() * 1000))
         self.transport = transport
+        self.security_log = security_log
+        self.visitor_analytics = visitor_analytics
+        self.auto_defense = auto_defense
+        self.rate_limiter = rate_limiter
+        self.enable_rdap = bool(enable_rdap)
+        self.rdap_timeout = float(rdap_timeout)
         self.lock = threading.RLock()
         self._hits: dict[str, deque[float]] = {}
         self._cooldown_until: dict[str, float] = {}
+        self._rdap_cache: dict[str, tuple[float, dict[str, str]]] = {}
         self._day_key = ''
         self._sent_today = 0
         self._last_sent_ms = 0
+
+    def attach_context(
+        self,
+        *,
+        security_log: SecurityAuditLog | None = None,
+        visitor_analytics: Any = None,
+        auto_defense: CloudflareAutoDefense | None = None,
+        rate_limiter: RateLimiter | None = None,
+    ) -> None:
+        """Register live security stores and controllers for automatic alert enrichment."""
+        if security_log is not None:
+            self.security_log = security_log
+        if visitor_analytics is not None:
+            self.visitor_analytics = visitor_analytics
+        if auto_defense is not None:
+            self.auto_defense = auto_defense
+        if rate_limiter is not None:
+            self.rate_limiter = rate_limiter
 
     @property
     def enabled(self) -> bool:
@@ -451,6 +783,178 @@ class SecurityEmailNotifier:
         except (httpx.HTTPError, ValueError, OSError):
             return False
 
+    @staticmethod
+    def _parse_public_ip(ip: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+        try:
+            addr = ipaddress.ip_address(str(ip or '').strip())
+        except ValueError:
+            return None
+        return addr if addr.is_global else None
+
+    async def _lookup_rdap(self, ip: str) -> dict[str, str]:
+        """Look up public IP ISP/CIDR info via free rdap.org with caching and graceful degradation."""
+        if not self.enable_rdap:
+            return {}
+        addr = self._parse_public_ip(ip)
+        if addr is None:
+            return {}
+        key = str(addr)
+        stamp = float(self.now())
+        with self.lock:
+            cached = self._rdap_cache.get(key)
+            if cached is not None and cached[0] > stamp:
+                return dict(cached[1])
+        rdap_url = f'https://rdap.org/ip/{key}'
+        try:
+            async with httpx.AsyncClient(
+                transport=self.transport,
+                follow_redirects=True,
+                max_redirects=3,
+                trust_env=False,
+                timeout=self.rdap_timeout,
+            ) as client:
+                resp = await client.get(rdap_url, headers={'Accept': 'application/rdap+json, application/json'})
+                if resp.status_code == 200:
+                    parsed = parse_rdap_ip_info(resp.json())
+                    ttl = 21600.0 if parsed else 600.0
+                    self._cache_rdap(key, stamp + ttl, parsed)
+                    return dict(parsed)
+                if resp.status_code == 404:
+                    self._cache_rdap(key, stamp + 600.0, {})
+                return {}
+        except (httpx.HTTPError, ValueError, OSError):
+            return {}
+
+    def _cache_rdap(self, key: str, expires_at: float, info: dict[str, str]) -> None:
+        with self.lock:
+            if len(self._rdap_cache) >= 256:
+                for old_key in list(self._rdap_cache.keys())[:128]:
+                    self._rdap_cache.pop(old_key, None)
+            self._rdap_cache[key] = (expires_at, dict(info))
+
+    def _collect_local_context(self, ip: str) -> dict[str, Any]:
+        """Gather recent security tally, cross-IP visitor match, and live defense status."""
+        clean_ip = sanitize_text(ip or '', 64)
+        is_real_ip = False
+        if clean_ip and clean_ip not in ('unknown', 'cloudflare-auto'):
+            try:
+                ipaddress.ip_address(clean_ip)
+                is_real_ip = True
+            except ValueError:
+                is_real_ip = False
+
+        ctx: dict[str, Any] = {
+            'total_blocked_today': 0,
+            'unique_ips_today': 0,
+            'top_ips': [],
+            'ip_blocked_today': 0,
+            'ip_rules': [],
+            'ip_paths': [],
+            'correlated_visitors': [],
+            'defense': None,
+            'auth_locked': False,
+            'auth_lock_retry_after': 0,
+        }
+
+        if self.security_log is not None:
+            with suppress(OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, AttributeError):
+                report = self.security_log.query(days=1, limit=200)
+                summary = report.get('summary') or {}
+                ctx['total_blocked_today'] = int(summary.get('total_blocked_requests') or 0)
+                ctx['unique_ips_today'] = int(summary.get('unique_ips') or 0)
+                ctx['top_ips'] = list(summary.get('top_ips') or [])[:3]
+                if is_real_ip:
+                    seen_rules: list[str] = []
+                    seen_paths: list[str] = []
+                    ip_total = 0
+                    for ev in report.get('events') or []:
+                        if not isinstance(ev, dict) or str(ev.get('ip') or '') != clean_ip:
+                            continue
+                        ip_total += int(ev.get('blocked_count') or 1)
+                        ev_rule = str(ev.get('rule') or '')
+                        ev_label = _RULE_LABELS.get(ev_rule, ev_rule)
+                        if ev_label and ev_label not in seen_rules and len(seen_rules) < 4:
+                            seen_rules.append(ev_label)
+                        ev_path = str(ev.get('path') or '')
+                        if ev_path and ev_path not in seen_paths and len(seen_paths) < 4:
+                            seen_paths.append(ev_path)
+                    ctx['ip_blocked_today'] = ip_total
+                    ctx['ip_rules'] = seen_rules
+                    ctx['ip_paths'] = seen_paths
+
+        if self.visitor_analytics is not None and is_real_ip:
+            with suppress(OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, AttributeError):
+                vis = self.visitor_analytics.query(days=7, limit=500)
+                seen_devices: set[str] = set()
+                matches: list[dict[str, str]] = []
+                for v in vis.get('events') or []:
+                    if not isinstance(v, dict) or str(v.get('ip') or '') != clean_ip:
+                        continue
+                    dev_key = str(v.get('device_id') or '') or (
+                        f"{v.get('host_name', '')}:{v.get('device_summary', '')}:{v.get('actor', '')}"
+                    )
+                    if dev_key in seen_devices:
+                        continue
+                    seen_devices.add(dev_key)
+                    matches.append({
+                        'device_id': sanitize_text(str(v.get('device_id') or ''), 24),
+                        'display_name': sanitize_text(str(v.get('display_name') or ''), 48),
+                        'host_name': sanitize_text(str(v.get('host_name') or ''), 64),
+                        'role': sanitize_text(str(v.get('role') or ''), 24),
+                        'actor': sanitize_text(str(v.get('actor') or ''), 64),
+                        'client_channel': sanitize_text(str(v.get('client_channel') or ''), 24),
+                        'device_summary': sanitize_text(str(v.get('device_summary') or ''), 120),
+                        'at_hkt': sanitize_text(str(v.get('at_hkt') or ''), 32),
+                    })
+                    if len(matches) >= 3:
+                        break
+                ctx['correlated_visitors'] = matches
+
+        if self.auto_defense is not None:
+            with suppress(RuntimeError, ValueError, TypeError, AttributeError):
+                ctx['defense'] = self.auto_defense.recent_window_summary()
+
+        if self.rate_limiter is not None and is_real_ip:
+            with suppress(RuntimeError, ValueError, TypeError, AttributeError):
+                locked, retry_after = self.rate_limiter.is_auth_locked(clean_ip)
+                ctx['auth_locked'] = bool(locked)
+                ctx['auth_lock_retry_after'] = int(retry_after or 0)
+
+        return ctx
+
+    def _build_defense_lines(self, *, rule: str, backend_action: str, local_ctx: dict[str, Any], summary_note: str) -> list[str]:
+        defense = local_ctx.get('defense')
+        lines: list[str] = []
+        if isinstance(defense, dict):
+            relax_mins = int(defense.get('relax_minutes') or 15)
+            win_secs = int(defense.get('window_seconds') or 60)
+            recent_cnt = int(defense.get('recent_incidents') or 0)
+            recent_ips = int(defense.get('recent_unique_ips') or 0)
+            trig = int(defense.get('trigger_threshold') or 20)
+            uniq_trig = int(defense.get('unique_ip_threshold') or 3)
+            if not defense.get('configured'):
+                cf_status = '未設定自動切換 Token（目前依靠 Cloudflare 常駐規則防護）'
+            elif rule == 'auto_under_attack_off':
+                cf_status = '剛自動解除 Under Attack Mode，已恢復為一般防護（medium）'
+            elif defense.get('under_attack_active'):
+                cf_status = f'已開啟「Under Attack Mode（五秒盾）」；將於連續 {relax_mins} 分鐘無新異常後自動解除'
+            else:
+                cf_status = (
+                    f'一般防護（medium）；近 {win_secs} 秒累積 {recent_cnt}/{trig} 次異常、'
+                    f'{recent_ips}/{uniq_trig} 個來源 IP（達標即自動升級五秒盾）'
+                )
+        else:
+            cf_status = '依賴 Cloudflare 邊緣規則待命（未連結控制器狀態）'
+
+        lines.append(f'• Cloudflare 全域防護：{cf_status}')
+        lines.append('• Cloudflare 常駐規則：Bot Fight Mode、Edge Rate Limiting（每 10 秒 40 次）、Custom WAF 挑戰高風險／壓測工具')
+        lines.append(f'• 鄰伴後端處置：{backend_action}')
+        if local_ctx.get('auth_locked'):
+            lines.append(f"• 來源鎖定狀態：該 IP 目前處於認證鎖定中（剩餘約 {local_ctx.get('auth_lock_retry_after', 60)} 秒）")
+        if summary_note:
+            lines.append(f'• 系統補充：{sanitize_text(summary_note, 240)}')
+        return lines
+
     async def send_alert(
         self,
         *,
@@ -461,37 +965,125 @@ class SecurityEmailNotifier:
         forensics: dict[str, str] | None = None,
         summary_note: str = '',
     ) -> bool:
-        """Send a formatted Traditional Chinese security alert email via Apps Script."""
+        """Send an enriched Traditional Chinese threat/source/defense briefing email."""
         if not self.enabled:
             return False
         wall_ms = int(self.now_ms())
         utc_iso = _format_utc_ms(wall_ms)
         hkt_str = datetime.fromtimestamp(wall_ms / 1000, tz=UTC).astimezone(HKT).strftime('%Y-%m-%d %H:%M:%S')
         meta = forensics or {}
-        rule_label = _RULE_LABELS.get(rule, sanitize_text(rule, 40) or '異常安全事件')
         clean_ip = sanitize_text(ip or 'unknown', 64) or 'unknown'
-        subject = f'【鄰伴安全告警】{rule_label}（{clean_ip}）'
+        local_ctx, rdap_info = await asyncio.gather(
+            asyncio.to_thread(self._collect_local_context, clean_ip),
+            self._lookup_rdap(clean_ip),
+        )
+
+        profile = _THREAT_PROFILES.get(rule)
+        rule_label = _RULE_LABELS.get(rule, sanitize_text(rule, 40) or '異常安全事件')
+        severity = profile['severity'] if profile else '中'
+        threat_title = profile['title'] if profile else rule_label
+        explain = profile['explain'] if profile else f'偵測到觸發 {rule_label}（{rule}）的異常存取行為。'
+        backend_action = profile['backend_action'] if profile else '已依安全邊界規則攔截並寫入 90 日取證日誌。'
+        recommendation = profile['recommendation'] if profile else '建議前往工作台「用量與額度」檢視明細及匯出取證包。'
+
+        cf_country = sanitize_text(meta.get('cf_country', ''), 8).upper() or rdap_info.get('country', '')
+        country_text = _format_country(cf_country)
+        country_part = f'｜{_COUNTRY_NAMES[cf_country]}' if cf_country in _COUNTRY_NAMES else (f'｜{cf_country}' if cf_country else '')
+
+        if rule == 'auto_under_attack_off':
+            subject = '【鄰伴安全通知｜已解除】已自動恢復一般防護'
+        else:
+            subject = sanitize_text(f'【鄰伴安全告警｜{severity}】{threat_title}（{clean_ip}{country_part}）', 180)
+
+        client_verdict, device_summary = _classify_client(meta)
+        cf_ray = sanitize_text(meta.get('cf_ray', ''), 48) or '—'
+        cf_pop = _extract_cf_pop(cf_ray)
+        xff_chain = sanitize_text(meta.get('xff_chain', ''), 160)
+        xff_hops = len([x for x in xff_chain.split(',') if x.strip()]) if xff_chain else 0
+        accept_lang = sanitize_text(meta.get('accept_language', ''), 64) or '未提供'
+
+        ip_blocked = max(1, int(local_ctx.get('ip_blocked_today') or 0)) if clean_ip != 'cloudflare-auto' else int(local_ctx.get('ip_blocked_today') or 0)
+        total_blocked = int(local_ctx.get('total_blocked_today') or 0)
+        unique_ips = int(local_ctx.get('unique_ips_today') or 0)
+        if unique_ips >= 3:
+            attack_pattern = f'多 IP 分散式試探／攻擊（今日全站共 {unique_ips} 個異常 IP、累計攔截 {total_blocked} 次）'
+        elif total_blocked > 0:
+            attack_pattern = f'單一或少數來源高頻行為（今日全站共 {unique_ips} 個異常 IP、累計攔截 {total_blocked} 次）'
+        else:
+            attack_pattern = '即時觸發事件（系統已立即記錄並啟動防護）'
+
+        ip_rules_text = '、'.join(local_ctx.get('ip_rules') or [rule_label])
+        ip_paths_text = '、'.join(local_ctx.get('ip_paths') or [sanitize_text(path, 120) or '/'])
+
+        if rdap_info:
+            isp_line = f"{rdap_info.get('org', '未列明')}｜網段 {rdap_info.get('cidr', '—')}｜{rdap_info.get('network_type', '未識別')}"
+        elif self._parse_public_ip(clean_ip) is None:
+            isp_line = '系統內部事件或非公網 IP（不適用公網 WHOIS/RDAP 查詢）'
+        elif self.enable_rdap:
+            isp_line = 'RDAP 即時查詢暫無資料或逾時（可稍後於取證包覆核）'
+        else:
+            isp_line = '未啟用即時 RDAP 查詢'
+
+        correlated = local_ctx.get('correlated_visitors') or []
+        if correlated:
+            corr_items: list[str] = []
+            for item in correlated:
+                parts = [p for p in (item.get('device_id'), item.get('display_name'), item.get('host_name'), item.get('role'), item.get('actor')) if p]
+                desc = ' / '.join(parts)
+                if item.get('device_summary'):
+                    desc = f"{desc}（{item['device_summary']}）" if desc else item['device_summary']
+                corr_items.append(desc)
+            corr_text = '；'.join(corr_items)
+        elif clean_ip == 'cloudflare-auto':
+            corr_text = '不適用（雲端自動防禦排程事件）'
+        else:
+            corr_text = '近 7 日無同 IP 正常訪客紀錄（傾向外部匿名／陌生來源，或尚未曾正常開啟頁面）'
+
+        top_ips = local_ctx.get('top_ips') or []
+        top_ips_text = '、'.join(f"{t.get('ip')}（{t.get('blocked_requests')} 次）" for t in top_ips if isinstance(t, dict))
+
         lines = [
-            f'事件類型：{rule_label}（{rule}）',
-            f'時間（香港）：{hkt_str}',
-            f'時間（UTC）：{utc_iso}',
-            f'來源 IP：{clean_ip}',
-            f'目標請求：{sanitize_text(method, 12).upper()} {sanitize_text(path, 160)}',
-            f"CF-Ray：{sanitize_text(meta.get('cf_ray', ''), 48) or '—'}（地區：{sanitize_text(meta.get('cf_country', ''), 8) or '—'}）",
-            f"XFF 代理鏈：{sanitize_text(meta.get('xff_chain', ''), 160) or '—'}",
-            f"User-Agent：{sanitize_text(meta.get('user_agent', ''), 160) or '—'}",
+            '【一、威脅研判：收到什麼威脅】',
+            f'• 風險等級：{severity}',
+            f'• 威脅類型：{threat_title}（規則：{rule}）',
+            f'• 情況說明：{explain}',
+            f'• 攻擊規模與模式：{attack_pattern}',
+            f'• 該來源今日累積：共攔截 {ip_blocked} 次（觸及：{ip_rules_text}；路徑：{ip_paths_text}）',
+            f'• 客戶端行為判斷：{client_verdict}',
+            f'• 發生時間：{hkt_str}（香港）／ {utc_iso}',
+            '',
+            '【二、威脅來源分析：來源是哪裡】',
+            f'• 真實來源 IP：{clean_ip}',
+            f'• 地理位置與邊緣節點：{country_text} ｜ Cloudflare {cf_pop}（CF-Ray：{cf_ray}）',
+            f'• 電訊商與網路性質：{isp_line}',
+            f'• 裝置與語系特徵：{device_summary} ｜ 語系：{accept_lang}',
+            f"• 代理跳數與鏈路：{f'經過 {xff_hops} 個節點（{xff_chain}）' if xff_chain else '直達 Cloudflare／單跳'}",
+            f'• 站內同 IP 正常訪客關聯（近 7 日）：{corr_text}',
         ]
-        if summary_note:
-            lines.append(f'備註：{sanitize_text(summary_note, 200)}')
+        if top_ips_text:
+            lines.append(f'• 今日全站異常來源排行：{top_ips_text}')
+
         lines.extend([
             '',
-            '管理工作台查看與匯出防竄改取證包：',
+            '【三、現已啟動的防禦：系統做了什麼】',
+            *self._build_defense_lines(
+                rule=rule,
+                backend_action=backend_action,
+                local_ctx=local_ctx,
+                summary_note=summary_note,
+            ),
+            '',
+            '【四、建議動作與取證入口】',
+            f'• 建議處理：{recommendation}',
+            f'• 觸發請求：{sanitize_text(method, 12).upper()} {sanitize_text(path, 160)}',
+            f"• 原始 User-Agent：{sanitize_text(meta.get('user_agent', ''), 200) or '—'}",
+            '• 管理工作台查看與一鍵匯出防竄改取證 CSV／簽章 JSON：',
             'https://neighbour.wcy.hk/cloud/admin#panel-usage',
         ])
         return await self._post_webhook(subject=subject, body='\n'.join(lines))
 
     async def send_test_alert(self) -> bool:
-        """Send an on-demand staff verification email without triggering incident cooldown."""
+        """Send an on-demand staff verification email previewing the automated analysis layout."""
         if not self.enabled:
             return False
         wall_ms = int(self.now_ms())
@@ -503,16 +1095,36 @@ class SecurityEmailNotifier:
             self._last_sent_ms = wall_ms
         hkt_str = datetime.fromtimestamp(wall_ms / 1000, tz=UTC).astimezone(HKT).strftime('%Y-%m-%d %H:%M:%S')
         utc_iso = _format_utc_ms(wall_ms)
-        subject = '【鄰伴安全測試】自動電郵告警連線正常'
-        body = '\n'.join([
-            '這是一封由鄰伴智慧社區平台主動寄出的測試安全告警電郵。',
-            f'時間（香港）：{hkt_str}',
-            f'時間（UTC）：{utc_iso}',
+        local_ctx = await asyncio.to_thread(self._collect_local_context, '')
+        total_blocked = int(local_ctx.get('total_blocked_today') or 0)
+        unique_ips = int(local_ctx.get('unique_ips_today') or 0)
+        subject = '【鄰伴安全測試】自動分析告警電郵連線正常'
+        lines = [
+            '【一、威脅研判：測試簡報預覽】',
+            '• 狀態：系統正常運作中（此信為手動觸發之實戰簡報格式預覽，無真實攻擊發生）',
+            f'• 今日目前累計攔截：{total_blocked} 次（來自 {unique_ips} 個獨立來源 IP）',
+            f'• 發送時間：{hkt_str}（香港）／ {utc_iso}',
             '',
-            '當偵測到管理員口令猜測失敗、高頻限流異常，或自動啟動 Cloudflare Under Attack Mode 時，系統會主動寄信至此信箱。',
+            '【二、真實攻擊時本信會自動附上的來源分析】',
+            '• 真實來源 IP 與國家地區（CF-IPCountry）及 Cloudflare 邊緣節點（CF-Ray POP）',
+            '• 自動透過免費 RDAP 查詢來源電訊商／組織、IP 網段（CIDR）及識別是否來自雲端機房／VPS',
+            '• 自動辨識攻擊工具（如 curl／python-requests／壓測器或掃描器）或裝置作業系統與瀏覽器',
+            '• 自動交叉比對近 7 日同 IP 正常訪客紀錄（裝置編號 DEV-XXXX、自訂名稱、Windows 電腦名與角色）',
+            '',
+            '【三、現已啟動的防禦：目前系統防護現況】',
+            *self._build_defense_lines(
+                rule='test',
+                backend_action='後端滑動視窗限流（RateLimiter）、認證鎖定及 90 日 HMAC 取證紀錄持續待命中。',
+                local_ctx=local_ctx,
+                summary_note='',
+            ),
+            '',
+            '【四、建議動作與取證入口】',
+            '• 建議處理：一切正常，毋須手動操作。日後收到實戰告警時，直接按電郵內三段分析判斷或匯出取證即可。',
+            '• 管理工作台「用量與額度」／匯出取證包：',
             'https://neighbour.wcy.hk/cloud/admin#panel-usage',
-        ])
-        return await self._post_webhook(subject=subject, body=body)
+        ]
+        return await self._post_webhook(subject=subject, body='\n'.join(lines))
 
     def status(self) -> dict[str, Any]:
         """Return non-secret alert status for the staff workbench."""

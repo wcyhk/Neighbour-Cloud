@@ -24,6 +24,7 @@ from deploy.cloud.rate_limit import (
     SecurityAuditLog,
     SecurityEmailNotifier,
     format_evidence_csv,
+    parse_rdap_ip_info,
     verify_evidence_bundle,
 )
 from deploy.cloud.site_access import SiteSessions, password_hash
@@ -563,3 +564,165 @@ def test_http_app_test_alert_endpoint_auth_and_status(seeded, keys, monkeypatch,
         ctx_configured.db.close()
         asyncio.run(ctx_unconfigured.client_http.aclose())
         asyncio.run(ctx_configured.client_http.aclose())
+
+
+def test_security_email_threat_source_defense_analysis(tmp_path):
+    parsed = parse_rdap_ip_info({
+        'name': 'APNIC-HK-NET',
+        'country': 'HK',
+        'cidr0_cidrs': [{'v4prefix': '1.2.3.0', 'length': 24}],
+        'entities': [{'vcardArray': ['vcard', [['fn', {}, 'text', 'HKT Broadband Ltd']]]}],
+    })
+    assert parsed['org'] == 'HKT Broadband Ltd'
+    assert parsed['cidr'] == '1.2.3.0/24'
+    assert parsed['country'] == 'HK'
+    assert '一般電訊商' in parsed['network_type']
+
+    db, ops = _make_ops(tmp_path)
+    try:
+        clock = [3000.0]
+        base_dt = datetime(2026, 12, 18, 1, 0, 0, tzinfo=HKT)
+        wall_ms = [int(base_dt.astimezone(UTC).timestamp() * 1000)]
+
+        analytics = VisitorAnalytics(ops, now=lambda: wall_ms[0])
+        analytics.record_visit(
+            principal=Principal('staff-1', 'cywong@twghfwfts.edu.hk', 'staff'),
+            ip='8.8.8.8',
+            user_agent='Mozilla/5.0 Chrome/131.0',
+            payload=VisitInput(device_id='DEV-FEED1234', area='staff', host_name='OFFICE-PC-01'),
+        )
+        analytics.set_device_label('DEV-FEED1234', '接待處電腦')
+
+        sec_log = SecurityAuditLog(ops, now_ms=lambda: wall_ms[0], flush_interval=0.0)
+        sec_log.record(
+            ip='8.8.8.8',
+            rule='login_fail',
+            method='POST',
+            path='/api/v1/resident/access',
+            cf_ray='8fabc123-HKG',
+            cf_country='HK',
+            user_agent='python-requests/2.32.0',
+        )
+
+        limiter = RateLimiter(now=lambda: clock[0], auth_fail_threshold=1, auth_lock_seconds=60.0)
+        limiter.record_auth_failure('8.8.8.8')
+        auto_defense = CloudflareAutoDefense(
+            zone_id='zone-1',
+            api_token='cf-token-ok',
+            trigger_threshold=20,
+            unique_ip_threshold=3,
+            now=lambda: clock[0],
+            now_ms=lambda: wall_ms[0],
+        )
+        auto_defense.record_incident('8.8.8.8')
+
+        rdap_calls = []
+        sent_emails = []
+        rdap_mode = ['ok']
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.startswith('https://rdap.org/ip/'):
+                rdap_calls.append(url)
+                if rdap_mode[0] == 'timeout':
+                    raise httpx.ReadTimeout('rdap timed out', request=request)
+                if rdap_mode[0] == 'error':
+                    return httpx.Response(500, json={'error': 'server'})
+                return httpx.Response(200, json={
+                    'name': 'AMAZON-02',
+                    'country': 'US',
+                    'cidr0_cidrs': [{'v4prefix': '8.8.8.0', 'length': 24}],
+                    'entities': [{'vcardArray': ['vcard', [['fn', {}, 'text', 'Amazon Web Services Inc']]]}],
+                })
+            sent_emails.append(json.loads(request.content.decode('utf-8')))
+            return httpx.Response(200, json={'ok': True})
+
+        notifier = SecurityEmailNotifier(
+            webhook_url='https://script.google.com/macros/s/AKfycbTestEnrich123/exec',
+            webhook_secret='super-secret-webhook-key-999',
+            recipients='wongchunyuen1@gmail.com, cywong@twghfwfts.edu.hk',
+            now=lambda: clock[0],
+            now_ms=lambda: wall_ms[0],
+            transport=httpx.MockTransport(handler),
+            security_log=sec_log,
+            visitor_analytics=analytics,
+            auto_defense=auto_defense,
+            rate_limiter=limiter,
+            enable_rdap=True,
+        )
+
+        # 1. Enriched alert includes threat, source (RDAP + CF + cross-IP visitor), and defense status.
+        ok = asyncio.run(
+            notifier.send_alert(
+                rule='login_fail',
+                ip='8.8.8.8',
+                method='POST',
+                path='/api/v1/resident/access',
+                forensics={
+                    'cf_ray': '8fabc123-HKG',
+                    'cf_country': 'HK',
+                    'user_agent': 'python-requests/2.32.0',
+                    'xff_chain': '8.8.8.8, 172.70.1.2',
+                    'accept_language': 'zh-HK',
+                },
+            )
+        )
+        assert ok is True
+        assert len(rdap_calls) == 1
+        email1 = sent_emails[-1]
+        assert '【鄰伴安全告警｜高】' in email1['subject']
+        assert '8.8.8.8｜香港' in email1['subject']
+        body1 = email1['body']
+        for expected_fragment in (
+            '【一、威脅研判：收到什麼威脅】',
+            '【二、威脅來源分析：來源是哪裡】',
+            '【三、現已啟動的防禦：系統做了什麼】',
+            '【四、建議動作與取證入口】',
+            'python-requests',
+            '香港節點（HKG）',
+            'Amazon Web Services Inc',
+            '8.8.8.0/24',
+            '疑似雲端伺服器／機房 IP',
+            'DEV-FEED1234',
+            '接待處電腦',
+            'OFFICE-PC-01',
+            '認證鎖定中',
+            '1/20',
+        ):
+            assert expected_fragment in body1
+
+        # 2. Second lookup for same IP hits RDAP cache (no additional RDAP call).
+        assert asyncio.run(
+            notifier.send_alert(rule='chat', ip='8.8.8.8', method='POST', path='/api/v1/resident/chat')
+        ) is True
+        assert len(rdap_calls) == 1
+
+        # 3. Private/TEST-NET IPs and internal markers never hit rdap.org.
+        for non_public_ip in ('10.0.0.9', '203.0.113.55', 'cloudflare-auto'):
+            assert asyncio.run(
+                notifier.send_alert(rule='auto_under_attack_off', ip=non_public_ip, method='PATCH', path='/settings')
+            ) is True
+        assert len(rdap_calls) == 1
+        assert '已解除' in sent_emails[-1]['subject']
+
+        # 4. RDAP 500 or timeout degrades gracefully without failing email delivery.
+        rdap_mode[0] = 'error'
+        assert asyncio.run(
+            notifier.send_alert(rule='api_burst', ip='1.1.1.1', method='GET', path='/api/v1/resident/readiness')
+        ) is True
+        assert 'RDAP 即時查詢暫無資料或逾時' in sent_emails[-1]['body']
+
+        rdap_mode[0] = 'timeout'
+        assert asyncio.run(
+            notifier.send_alert(rule='api_burst', ip='1.0.0.1', method='GET', path='/api/v1/resident/readiness')
+        ) is True
+        assert 'RDAP 即時查詢暫無資料或逾時' in sent_emails[-1]['body']
+
+        # 5. Test alert uses the updated briefing preview format.
+        assert asyncio.run(notifier.send_test_alert()) is True
+        test_email = sent_emails[-1]
+        assert test_email['subject'] == '【鄰伴安全測試】自動分析告警電郵連線正常'
+        assert '【一、威脅研判：測試簡報預覽】' in test_email['body']
+        assert '【三、現已啟動的防禦：目前系統防護現況】' in test_email['body']
+    finally:
+        db.close()

@@ -219,6 +219,11 @@ class CloudBoundary:
                     path=path,
                     **forensics,
                 )
+        escalate = (
+            self.auto_defense is not None
+            and rule not in ('auto_under_attack_on', 'auto_under_attack_off')
+            and self.auto_defense.record_incident(ip) == 'escalate'
+        )
         if rule not in ('auto_under_attack_on', 'auto_under_attack_off'):
             _schedule_security_email(
                 self.email_notifier,
@@ -229,11 +234,7 @@ class CloudBoundary:
                 path=path,
                 forensics=forensics,
             )
-        if (
-            self.auto_defense is not None
-            and rule not in ('auto_under_attack_on', 'auto_under_attack_off')
-            and self.auto_defense.record_incident(ip) == 'escalate'
-        ):
+        if escalate:
             task = asyncio.create_task(
                 self._escalate_cloudflare(ip=ip, method=method, path=path, forensics=forensics)
             )
@@ -599,7 +600,9 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
         webhook_url=os.environ.get('NEIGHBOUR_ALERT_WEBHOOK_URL', ''),
         webhook_secret=os.environ.get('NEIGHBOUR_ALERT_WEBHOOK_SECRET', ''),
         recipients=os.environ.get('NEIGHBOUR_ALERT_TO', ''),
+        enable_rdap=True,
     )
+    active_email_notifier.attach_context(auto_defense=active_defense, rate_limiter=active_limiter)
     app.state.email_notifier = active_email_notifier
     app.state.alert_tasks = set()
     if operations is not None:
@@ -611,6 +614,10 @@ def create_app(services, verifier, *, origin, model_client=None, voice_client=No
         app.state.visitor_analytics = VisitorAnalytics(operations)
         app.include_router(visitor_router(app.state.visitor_analytics, current_principal, require_staff))
         app.state.security_log = SecurityAuditLog(operations)
+        active_email_notifier.attach_context(
+            security_log=app.state.security_log,
+            visitor_analytics=app.state.visitor_analytics,
+        )
         app.include_router(
             security_router(
                 app.state.security_log,
