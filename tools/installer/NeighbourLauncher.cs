@@ -88,7 +88,7 @@ namespace NeighbourLauncher
             TrimLogIfLarge(logFile, 2 * 1024 * 1024);
 
             string arguments = "-m deploy.cloud.offline_app --host " + Host + " --port " + Port +
-                               " --storage-root \"" + dataDir + "\"";
+                               " --storage-root \"" + dataDir + "\" --log-file \"" + logFile + "\"";
             if (offlineOnly)
             {
                 arguments += " --offline-only";
@@ -104,8 +104,8 @@ namespace NeighbourLauncher
                     WorkingDirectory = appDir,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
+                    RedirectStandardOutput = false,
+                    RedirectStandardError = false,
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
                 startInfo.EnvironmentVariables["PYTHONUTF8"] = "1";
@@ -121,27 +121,6 @@ namespace NeighbourLauncher
                 {
                     throw new InvalidOperationException("無法啟動本機平台服務程序。");
                 }
-
-                object logLock = new object();
-                DataReceivedEventHandler logWriter = (sender, e) =>
-                {
-                    if (string.IsNullOrEmpty(e.Data)) return;
-                    try
-                    {
-                        lock (logLock)
-                        {
-                            File.AppendAllText(logFile, e.Data + Environment.NewLine);
-                        }
-                    }
-                    catch
-                    {
-                        // Ignore logging IO errors.
-                    }
-                };
-                serverProcess.OutputDataReceived += logWriter;
-                serverProcess.ErrorDataReceived += logWriter;
-                serverProcess.BeginOutputReadLine();
-                serverProcess.BeginErrorReadLine();
 
                 bool ready = false;
                 for (int i = 0; i < 100; i++)

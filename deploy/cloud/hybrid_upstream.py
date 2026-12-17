@@ -485,9 +485,10 @@ class HybridCloudUpstream:
         query: str = '',
         headers: dict[str, str] | None = None,
         body: bytes = b'',
+        respect_cooldown: bool = True,
     ) -> Response | None:
         """Forward an authenticated staff workbench request to the cloud platform."""
-        if not self.enabled or self._client is None or not cloud_token:
+        if not self.enabled or self._client is None or not cloud_token or (respect_cooldown and self.in_cooldown()):
             return None
         target = f'{path}?{query}' if query else path
         req_headers = self._origin_headers(cloud_token)
@@ -495,18 +496,19 @@ class HybridCloudUpstream:
             for key, value in headers.items():
                 if key.lower() in {'content-type', 'accept'}:
                     req_headers[key] = value
+        read_timeout = 10.0 if method in ('GET', 'HEAD') else 30.0
         try:
             resp = await self._client.request(
                 method,
                 target,
                 headers=req_headers,
                 content=body if method not in ('GET', 'HEAD') else None,
-                timeout=httpx.Timeout(connect=self._connect_timeout, read=30.0, write=15.0, pool=2.0),
+                timeout=httpx.Timeout(connect=self._connect_timeout, read=read_timeout, write=15.0, pool=2.0),
             )
         except (httpx.HTTPError, OSError):
             self._trip_cooldown()
             return None
-        if resp.status_code >= 502:
+        if resp.status_code >= 500:
             self._trip_cooldown()
             return None
         ctype = resp.headers.get('content-type', 'application/json').split(';', 1)[0].strip()

@@ -17,6 +17,7 @@ import re
 import secrets
 import socket
 import sqlite3
+import sys
 import threading
 import time
 import urllib.request
@@ -91,6 +92,10 @@ from edge_hub.service_desk import ResidentChat, ServiceDeskStore, service_desk_r
 
 DEFAULT_STAFF_PASSWORD = 'neighbour'
 DEFAULT_CLOUD_ORIGIN = 'https://neighbour-yuenhk-live.onrender.com'
+PRESENTATION_CACHE_TTL_SECONDS = 600.0
+BACKGROUND_LOOP_INTERVAL_SECONDS = 60.0
+UPDATE_CHECK_INITIAL_DELAY_SECONDS = 45.0
+UPDATE_CHECK_INTERVAL_SECONDS = 21600.0
 DEFAULT_FLAGS = {
     'azure-voice-control.json': {'paused': True},
     'cloudflare-gemma-quota-stop.json': {'until': '2000-01-01T00:00:00+00:00'},
@@ -537,11 +542,11 @@ def create_offline_platform(
         if not hybrid.enabled or hybrid.in_cooldown():
             return None
         now = time.monotonic()
-        if not force and now - last_pres_check[0] < 25.0 and sync_store.has_synced_presentation():
+        if not force and now - last_pres_check[0] < PRESENTATION_CACHE_TTL_SECONDS and sync_store.has_synced_presentation():
             return sync_store.get_live_presentation()
         async with pres_sync_lock:
             now = time.monotonic()
-            if not force and now - last_pres_check[0] < 25.0 and sync_store.has_synced_presentation():
+            if not force and now - last_pres_check[0] < PRESENTATION_CACHE_TTL_SECONDS and sync_store.has_synced_presentation():
                 return sync_store.get_live_presentation()
             live_pres = await hybrid.fetch_live_presentation()
             last_pres_check[0] = time.monotonic()
@@ -644,18 +649,18 @@ def create_offline_platform(
         boot_at = time.monotonic()
         while app.state.started:
             with suppress(asyncio.CancelledError):
-                await asyncio.sleep(20.0)
+                await asyncio.sleep(BACKGROUND_LOOP_INTERVAL_SECONDS)
                 if not app.state.started:
                     break
                 if hybrid.enabled:
                     try:
-                        await _flush_pending_offline_cases()
-                        await _sync_live_presentation(force=False)
+                        if await run_in_threadpool(sync_store.pending_count) > 0:
+                            await _flush_pending_offline_cases()
                         now = time.monotonic()
                         if (
                             (root / 'VERSION.txt').is_file()
-                            and now - boot_at >= 45.0
-                            and (update_checked_at == 0.0 or now - update_checked_at >= 21600.0)
+                            and now - boot_at >= UPDATE_CHECK_INITIAL_DELAY_SECONDS
+                            and (update_checked_at == 0.0 or now - update_checked_at >= UPDATE_CHECK_INTERVAL_SECONDS)
                         ):
                             update_checked_at = now
                             await check_and_stage_update(root, storage_dir)
@@ -1164,7 +1169,7 @@ def create_offline_platform(
             cloud_tok = cloud_staff_tokens.get(token_key) if token_key else None
 
             if is_cloud_staff_scope and cloud_tok and hybrid.enabled:
-                if req_path == '/api/v1/service-desk/requests' and request.method == 'GET' and sync_store.pending_count() > 0:
+                if req_path == '/api/v1/service-desk/requests' and request.method == 'GET' and not hybrid.in_cooldown() and sync_store.pending_count() > 0:
                     await _flush_pending_offline_cases()
                 req_body = await request.body() if request.method not in ('GET', 'HEAD') else b''
                 upstream = await hybrid.staff_forward(
@@ -1238,6 +1243,16 @@ def create_offline_platform(
     return _LoopbackBoundary(app, services, web_assets, site_access)
 
 
+def _redirect_stdio_to_log(log_path: Path, max_bytes: int = 2 * 1024 * 1024) -> None:
+    """Direct stdout/stderr directly to a bounded log file without parent-process pipes."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    if log_path.is_file() and log_path.stat().st_size > max_bytes:
+        log_path.write_text('', encoding='utf-8')
+    stream = log_path.open('a', encoding='utf-8', buffering=1, errors='replace')
+    sys.stdout = stream
+    sys.stderr = stream
+
+
 def _open_when_ready(url: str, health_url: str) -> None:
     for _ in range(40):
         try:
@@ -1262,7 +1277,11 @@ def main() -> int:
     parser.add_argument('--offline-only', action='store_true')
     parser.add_argument('--open-browser', action='store_true')
     parser.add_argument('--led', action='store_true')
+    parser.add_argument('--log-file', default=os.environ.get('NEIGHBOUR_OFFLINE_LOG_FILE', ''))
     args = parser.parse_args()
+
+    if args.log_file:
+        _redirect_stdio_to_log(Path(args.log_file).expanduser())
 
     password = os.environ.get('NEIGHBOUR_OFFLINE_STAFF_PASSWORD') or DEFAULT_STAFF_PASSWORD
     storage_path = Path(args.storage_root).expanduser() if args.storage_root else None

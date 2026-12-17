@@ -131,7 +131,7 @@ async def check_and_stage_update(
     data_path = Path(data_dir)
     updates_dir = data_path / 'updates'
     current_version = read_installed_version(app_path)
-    existing_staged = read_staged_update(data_path)
+    existing_staged = await asyncio.to_thread(read_staged_update, data_path)
 
     headers = {
         'Accept': 'application/vnd.github+json',

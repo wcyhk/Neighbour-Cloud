@@ -304,6 +304,8 @@ def test_windows_installer_files_and_manual_workflow():
     cs = (ROOT / 'tools/installer/NeighbourLauncher.cs').read_text(encoding='utf-8')
     assert 'deploy.cloud.offline_app' in cs
     assert '--storage-root' in cs
+    assert '--log-file' in cs
+    assert 'RedirectStandardOutput = false' in cs
     assert 'CreateNoWindow = true' in cs
 
     wf = (ROOT / '.github/workflows/build-windows-installer.yml').read_text(encoding='utf-8')
@@ -558,3 +560,107 @@ def test_full_cloud_sync_avatar_cases_and_staff_mirror(tmp_path):
         assert pres2['airi']['stage_model'] == model_id
         assert pres2['model_credit']['name'] == 'Cloud Miku'
         assert client2.get(f'/api/v1/resident/airi-models/{model_id}', headers=h2).content == vrm_bytes
+
+
+def test_hybrid_staff_forward_respects_cooldown_and_trips_on_500():
+    import asyncio
+
+    now = [200.0]
+    mode = {'status': 500, 'calls': 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        mode['calls'] += 1
+        if mode['status'] == 500:
+            return httpx.Response(500, json={'detail': 'server error'})
+        return httpx.Response(200, json={'ok': True})
+
+    async def exercise():
+        upstream = HybridCloudUpstream(
+            'https://cloud.example.test',
+            cooldown_seconds=20.0,
+            transport=httpx.MockTransport(handler),
+            clock=lambda: now[0],
+        )
+        try:
+            first = await upstream.staff_forward('staff-tok', 'GET', '/api/v1/service-desk/requests')
+            assert first is None
+            assert mode['calls'] == 1
+            assert upstream.in_cooldown() is True
+
+            # During cooldown, staff_forward must skip network completely and return None.
+            mode['status'] = 200
+            now[0] += 5.0
+            skipped = await upstream.staff_forward('staff-tok', 'GET', '/api/v1/service-desk/requests')
+            assert skipped is None
+            assert mode['calls'] == 1
+
+            # Past cooldown, forwarding resumes normally.
+            now[0] += 20.0
+            resumed = await upstream.staff_forward('staff-tok', 'GET', '/api/v1/service-desk/requests')
+            assert resumed is not None and resumed.status_code == 200
+            assert mode['calls'] == 2
+            assert upstream.in_cooldown() is False
+        finally:
+            await upstream.aclose()
+
+    asyncio.run(exercise())
+
+
+def test_offline_app_presentation_cache_ttl_and_no_idle_cloud_poll(tmp_path):
+    from deploy.cloud import offline_app
+
+    assert offline_app.PRESENTATION_CACHE_TTL_SECONDS >= 300.0
+    assert offline_app.BACKGROUND_LOOP_INTERVAL_SECONDS >= 60.0
+
+    pres_calls = [0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == '/api/v1/resident/access':
+            return httpx.Response(200, json={'token': 'cloud-res-tok', 'expires_at_ms': int(time.time() * 1000) + 600_000})
+        if request.url.path == '/api/v1/resident/presentation':
+            pres_calls[0] += 1
+            return httpx.Response(200, json={'airi': {'stage_model': 'preset-live2d-2'}, 'name': '鄰伴測試'})
+        return httpx.Response(404)
+
+    app = create_offline_platform(
+        ROOT,
+        storage_root=tmp_path,
+        staff_password='test-staff-pass',
+        cloud_origin='https://cloud.example.test',
+        hybrid_transport=httpx.MockTransport(handler),
+    )
+    with TestClient(app, base_url=ORIGIN, client=('127.0.0.1', 50000)) as client:
+        tok = client.post('/api/v1/resident/access', headers={'Origin': ORIGIN}, json={}).json()['token']
+        headers = {'Origin': ORIGIN, 'Authorization': 'Bearer ' + tok}
+        for _ in range(4):
+            resp = client.get('/api/v1/resident/presentation', headers=headers)
+            assert resp.status_code == 200
+            assert resp.json()['name'] == '鄰伴測試'
+        time.sleep(0.2)
+        assert pres_calls[0] == 1
+
+
+def test_offline_app_log_file_redirection(tmp_path):
+    import sys
+
+    from deploy.cloud.offline_app import _redirect_stdio_to_log
+
+    log_path = tmp_path / 'logs' / 'server.log'
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text('X' * 128, encoding='utf-8')
+
+    orig_out, orig_err = sys.stdout, sys.stderr
+    try:
+        _redirect_stdio_to_log(log_path, max_bytes=64)
+        print('log-line-1')
+        sys.stderr.write('err-line-2\n')
+        stream = sys.stdout
+    finally:
+        sys.stdout, sys.stderr = orig_out, orig_err
+        if stream is not orig_out:
+            stream.close()
+
+    content = log_path.read_text(encoding='utf-8')
+    assert 'X' * 128 not in content
+    assert 'log-line-1' in content
+    assert 'err-line-2' in content
