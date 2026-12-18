@@ -183,8 +183,8 @@
     },
     {
       "path": "assets/audio-C0sNyMAT.js",
-      "bytes": 888420,
-      "sha256": "927d35ad1473aed12dd020332ceb43f6be3410761aa3db8895387eb311a3a0d4"
+      "bytes": 888979,
+      "sha256": "e86bc4ad9f2b5d0afd11d68c832b743564cca4d409d29873f1d6fba5961e37a7"
     },
     {
       "path": "assets/audio-Cq8ktgqv.js",
@@ -3843,8 +3843,8 @@
     },
     {
       "path": "assets/onnx-3.8.1/ort-wasm-simd-threaded.jsep.mjs",
-      "bytes": 44484,
-      "sha256": "08fb86ec433c78bfb032c5d84a68b8e8e5a8d81268fa39e24314179a5767a5b9"
+      "bytes": 44762,
+      "sha256": "ef21cc6ab4b21c1404f7d2ae47c4e9a1bb411d591047e3e8de5e63b3b014e27f"
     },
     {
       "path": "assets/onnx-3.8.1/ort-wasm-simd-threaded.jsep.wasm",

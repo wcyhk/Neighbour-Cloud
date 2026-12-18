@@ -124,3 +124,15 @@ def test_onnx_worklet_and_vad_assets_allow_wasm_and_worker_cache(tmp_path):
         assert res.headers['cache-control'] == 'public, max-age=3600'
     vad = response(assets, '/assets/models/onnx-community/silero-vad/onnx/model.onnx')
     assert vad is not None and vad.headers['cache-control'] == 'public, max-age=3600'
+
+
+def test_ios_onnx_memory_cap_and_energy_vad_fallback_assets():
+    root = Path(__file__).resolve().parents[1] / 'cloud_frontend'
+    mjs = (root / 'assets/onnx-3.8.1/ort-wasm-simd-threaded.jsep.mjs').read_text(encoding='utf-8')
+    assert 'new WebAssembly.Memory({initial:256,maximum:65536,shared:!0})' not in mjs
+    assert '[4096,2048,1024]' in mjs
+    audio_js = (root / 'assets/audio-C0sNyMAT.js').read_text(encoding='utf-8')
+    assert 'energyFallback' in audio_js
+    assert 'Silero VAD unavailable, falling back to energy VAD:' in audio_js
+    assets = CloudWebAssets(root)
+    assert len(assets.files) == 969 and assets.resident is not None
