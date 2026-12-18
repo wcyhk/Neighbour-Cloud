@@ -4,7 +4,7 @@
 
 - 正式入口：[鄰伴智慧社區平台](https://neighbour.wcy.hk/)（經 Cloudflare Free 防護；源站備用入口：`https://neighbour-yuenhk-live.onrender.com/`，短網址入口：`https://wcy.hk/neighbour/`）
 - 公開原始碼庫：[wcyhk/Neighbour-Cloud](https://github.com/wcyhk/Neighbour-Cloud)
-- 最近程式部署：2026-12-18，`ee56050aad50f8e8c9e2e7171762cbc77e053282`（`security-email-analysis-20261218-barrier70`，Deploy `dep-dci1be8ae00c73a9cj9g`，實例 `srv-dbii3qijnfac73cgabd0-jpqfh`）
+- 最近程式部署：2026-12-18，`a24f795752c3b1d47e407dbf915ba65b32e87eab`（`ios-voice-vad-fix-20261218-barrier71`，Deploy `dep-dci8pkmgekts739jad1g`，實例 `srv-dbii3qijnfac73cgabd0-xt576`）
 - 最近功能更新：
   - 公開 GitHub 原始碼庫（`wcyhk/Neighbour-Cloud`）與 `https://wcy.hk/neighbour/` 入口跳轉；
   - 自然情境動作與掌心朝向校準（`barrier46`）；
@@ -31,14 +31,14 @@
   - 新增 **雙層免費主動電郵安全告警（`barrier69`）**：第一層於 Cloudflare Free 啟用 `wcy.hk DDoS Email Alert`（Policy ID `b00aa1bc0e0c41bb8c9a53680418b0c7`）即時通報 HTTP DDoS 攻擊事件；第二層於後端實作 `SecurityEmailNotifier`（`deploy/cloud/rate_limit.py`、`deploy/cloud/http_app.py`、`deploy/cloud/offline_app.py`），透過 Google Apps Script Web App（`Neighbour Security Alert Mailer`，`docs/google-apps-script-alert.gs`）經 HTTPS Webhook 避開 Render Free 出站 SMTP 封鎖主動寄信至 `wongchunyuen1@gmail.com` 與 `cywong@twghfwfts.edu.hk`，支援自動 Under Attack 開關（`auto_defense:on` / `auto_defense:off`）、錯口令爆發（`login_fail`）及高頻限流異常（`abuse_burst`）各自獨立的 15 分鐘冷卻視窗與每日 40 封 HKT 配額保護，並提供 `POST /api/v1/service-desk/security/test-alert` 測試端點。
   - 升級 **自動安全分析告警電郵簡報（`barrier70`）**：強化 `SecurityEmailNotifier`（`deploy/cloud/rate_limit.py`、`deploy/cloud/http_app.py`）自動生成四段式中文研判簡報（含風險等級、威脅說明、單一／多 IP 模式判斷、自動化壓測／爬蟲工具偵測、免費 `rdap.org` 來源電訊商／網段／雲端機房研判與快取降級、Cloudflare 邊緣節點與國家解碼、近 7 日同 IP 正常訪客裝置與電腦名稱關聯、Cloudflare Under Attack Mode／常駐規則與後端認證鎖定／60 秒升級進度及操作建議），讓管理者打開電郵即可直接看清「什麼威脅、從哪來、已啟動什麼防禦」而無須人工翻查原始日誌。
   - 修正 **Cloudflare Free Rate Limiting 誤擋前端靜態資源（`Protect wcy.hk and neighbour`）**：從 Security Events 核實 `neighbour.wcy.hk` 初次載入會在數秒內併發請求數十個 `/assets/*.js` 與 `/cloud/*.js`，原 `40 req/10s` 規則會觸發 `Block` 導致畫面停在「階段 2：載入畫面」；已更新規則（Rule ID `a782cf615cea4ecda2152c9cc62baea2`）表達式排除 `neighbour.wcy.hk` 之 `/assets/` 與 `/cloud/` 路徑並將門檻調為 `60 req/10s`（維持 `Block 10s`），保留 `Bot Fight Mode`、`Custom WAF Managed Challenge` 與自動 `Under Attack Mode` 防護不變。
+  - 修復 **iPhone Safari 語音輸入失效並加入純 JS 能量 VAD 備援（`barrier71`）**：查明 ONNX Runtime 載入檔 `cloud_frontend/assets/onnx-3.8.1/ort-wasm-simd-threaded.jsep.mjs` 第 21 行預設無條件申請 `WebAssembly.Memory({initial:256,maximum:65536,shared:!0})`（預留 4 GiB 連續共享虛擬記憶體）導致 iPhone Safari 在同時運行 3D VRM WebGL 與 MediaPipe 時觸發 WebKit OOM `inferenceError`；已改為行動裝置階梯上限（優先 `4096 → 2048 → 1024` pages、桌面維持 `65536` 優先並可優雅退階），同時於 `cloud_frontend/assets/audio-C0sNyMAT.js` 加入零 WASM 動態底噪能量 VAD 降級備援，確保極端裝置亦能穩定收音轉錄。
 - 主機：Render Free、Singapore、單實例（於 2026-12-17 經用戶明確授權改為 `autoDeploy: yes`，後續 `push main` 會觸發自動部署，純文件提交附 `[skip render]` 避免重複觸發；舊服務 `neighbour-yuenhk` 維持永久暫停）；資料：Turso Free。
 - 本次說明文件更新附 `[skip render]`，不觸發 Render 重部署，亦不更改任何線上運行程式或設定。
 
 ## 已核對甚麼？
 
-- 本次 `barrier70` 隔離驗收通過：Ruff 靜態檢查（`deploy/cloud`、`tools`、`tests/test_cloud_rate_limit.py`、`tests/test_cloud_visitor_analytics.py`）、8 份後端隔離 `pytest` 套件（共 109 項，包含 `test_security_email_threat_source_defense_analysis` 涵蓋威脅分類、RDAP 查詢與快取降級、私網略過、跨 IP 訪客關聯及防禦狀態摘要）全數通過、`CloudWebAssets` 969 項資產檢查通過。
-- 線上自動分析告警電郵與停寫交接驗收通過：推送 `ee56050aad50f8e8c9e2e7171762cbc77e053282` 後 Render 自動部署 `dep-dci1be8ae00c73a9cj9g` 至唯一單實例 `srv-dbii3qijnfac73cgabd0-jpqfh`（已核實舊實例停止與 `evt-dci1ca2jn6ls73d5bne0` 事件並寫入 `barrier70` Turso 收據 `rollout-approved`）。實測新版 `SecurityEmailNotifier.send_test_alert()` 回傳 `True`（`recipients_count: 2`）；`https://neighbour.wcy.hk/health` 與 `https://neighbour-yuenhk-live.onrender.com/health` 均回傳 `HTTP 200`（`{"status":"ready","public_ready":true,"site_hardware":false}`）；帶同源標頭未授權呼叫 `POST /api/v1/service-desk/security/test-alert` 回傳 `HTTP 401`。
-- Cloudflare 邊緣限流修正與雙站瀏覽器冷載入驗收通過：更新 `Protect wcy.hk and neighbour`（`60 req/10s`、排除 `/assets/` 與 `/cloud/`）後，以新分頁實測 `https://neighbour.wcy.hk/` 順利通過階段 1–3 完整呈現 3D 數字人與對話介面（無 `429` 攔截），`https://wcy.hk/` 亦正常載入（擷取之網路請求 `0` 筆 `4xx/5xx`）。
+- 本次 `barrier71` 隔離驗收與線上放行通過：Ruff 靜態檢查、隔離 `pytest` 套件（含新增之 `test_ios_onnx_memory_cap_and_energy_vad_fallback_assets`）、`CloudWebAssets` 969 項資產校驗及 Playwright WebKit（模擬 iPhone Safari UA 成功實例化 ONNX `.wasm` 並載入 `audio-C0sNyMAT.js`）均通過；Render 自動部署 `dep-dci8pkmgekts739jad1g` 並核實舊實例停止（`evt-dci8qllort2c73d8o10g`）後寫入 `barrier71` Turso 收據 `rollout-approved`，唯一運行實例為 `srv-dbii3qijnfac73cgabd0-xt576`。線上 `https://neighbour.wcy.hk/health` 與 `https://neighbour-yuenhk-live.onrender.com/health` 回傳 `HTTP 200`（`public_ready: true`），且線上 `ort-wasm-simd-threaded.jsep.mjs` 與 `audio-C0sNyMAT.js` 經逐位元組 SHA256 比對與本機完全一致。
+- 線上雙站防禦與分析告警背景能力驗收：`barrier70`（`ee56050`）自動四段式安全分析電郵實測送達、Cloudflare `Protect wcy.hk and neighbour` 規則（`60 req/10s`、排除 `/assets/` 與 `/cloud/`）更新後瀏覽器冷載入 `https://neighbour.wcy.hk/` 與 `https://wcy.hk/` 皆正常完成（無 `429` 攔截）。
 - Windows 安裝版目前最新為 [v1.2.2](https://github.com/wcyhk/Neighbour-Cloud/releases/tag/windows-offline-v1.2.2)（GitHub Actions Run `#50078054458`，已透過 `/api/v1/service-desk/` proxy 自動支援轉發雲端異常紀錄與匯出端點，並於離線模式提供安全降級回應）。
 
 ## 驗收與限制
