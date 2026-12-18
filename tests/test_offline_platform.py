@@ -10,8 +10,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from deploy.cloud.avatar_vrm import REQUIRED_BONES
-from deploy.cloud.hybrid_upstream import HybridCloudUpstream
+from deploy.cloud.hybrid_upstream import DESKTOP_USER_AGENT, HybridCloudUpstream
 from deploy.cloud.offline_app import create_offline_platform
+from edge_hub.resident_models import GEMMA_MODEL
 from tools.generate_avatar_icon import extract_vrm_thumbnail, render_head_icon_ico
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -664,3 +665,90 @@ def test_offline_app_log_file_redirection(tmp_path):
     assert 'X' * 128 not in content
     assert 'log-line-1' in content
     assert 'err-line-2' in content
+
+
+def test_hybrid_chat_completions_route_user_agent_and_cloud_auth_denied(tmp_path):
+    observed = {'completion_calls': 0, 'user_agents': [], 'chat_422': 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        observed['user_agents'].append(request.headers.get('user-agent', ''))
+        if request.url.path == '/api/v1/resident/access':
+            body = json.loads(request.content.decode('utf-8') or '{}')
+            if 'password' in body:
+                return httpx.Response(401, json={'detail': 'wrong cloud password'})
+            return httpx.Response(200, json={'token': 'cloud-res-tok', 'expires_at_ms': int(time.time() * 1000) + 600_000})
+        if request.url.path == '/api/v1/resident/chat':
+            body = json.loads(request.content.decode('utf-8') or '{}')
+            if 'temperature' in body or any(m.get('role') == 'system' for m in body.get('messages', [])):
+                observed['chat_422'] += 1
+                return httpx.Response(422, json={'detail': 'extra forbidden'})
+            return httpx.Response(200, json={'choices': [{'message': {'role': 'assistant', 'content': 'resident-chat'}}]})
+        if request.url.path == '/api/v1/resident/model/v1/chat/completions':
+            observed['completion_calls'] += 1
+            body = json.loads(request.content.decode('utf-8') or '{}')
+            assert body.get('model') == GEMMA_MODEL
+            assert any(m.get('role') == 'system' for m in body.get('messages', []))
+            if body.get('stream'):
+                sse = 'data: {"choices":[{"delta":{"content":"雲端串流對話正常"}}]}\n\ndata: [DONE]\n\n'
+                return httpx.Response(200, content=sse.encode('utf-8'), headers={'Content-Type': 'text/event-stream'})
+            return httpx.Response(200, json={'choices': [{'message': {'role': 'assistant', 'content': '雲端對話正常'}}]})
+        return httpx.Response(404)
+
+    app = create_offline_platform(
+        ROOT,
+        storage_root=tmp_path,
+        staff_password='local-only-password',
+        cloud_origin='https://cloud.example.test',
+        hybrid_transport=httpx.MockTransport(handler),
+    )
+    with TestClient(app, base_url=ORIGIN, client=('127.0.0.1', 50000)) as client:
+        res_tok = client.post('/api/v1/resident/access', headers={'Origin': ORIGIN}, json={}).json()['token']
+        headers = {'Origin': ORIGIN, 'Authorization': 'Bearer ' + res_tok}
+
+        r_json = client.post(
+            '/api/v1/resident/model/v1/chat/completions',
+            headers=headers,
+            json={
+                'model': GEMMA_MODEL,
+                'temperature': 0.5,
+                'stream': False,
+                'messages': [
+                    {'role': 'system', 'content': '你是鄰伴'},
+                    {'role': 'user', 'content': '你好嗎？'},
+                ],
+            },
+        )
+        assert r_json.status_code == 200
+        assert '雲端對話正常' in r_json.text
+
+        r_stream = client.post(
+            '/api/v1/resident/model/v1/chat/completions',
+            headers=headers,
+            json={
+                'model': GEMMA_MODEL,
+                'temperature': 0.6,
+                'stream': True,
+                'messages': [
+                    {'role': 'system', 'content': '你是鄰伴'},
+                    {'role': 'user', 'content': '再傾兩句'},
+                ],
+            },
+        )
+        assert r_stream.status_code == 200
+        assert '雲端串流對話正常' in r_stream.text
+
+        assert observed['completion_calls'] == 2
+        assert observed['chat_422'] == 0
+        assert observed['user_agents'] and all(ua == DESKTOP_USER_AGENT for ua in observed['user_agents'])
+
+        # Staff login using local password when cloud rejects it -> explicitly reports cloud_auth_denied.
+        staff_login = client.post(
+            '/api/v1/resident/access',
+            headers={'Origin': ORIGIN},
+            json={'password': 'local-only-password'},
+        )
+        assert staff_login.status_code == 200
+        login_data = staff_login.json()
+        assert login_data['role'] == 'staff'
+        assert login_data['cloud_synced'] is False
+        assert login_data['cloud_auth_denied'] is True

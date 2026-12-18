@@ -10,6 +10,8 @@ from typing import Any
 import httpx
 from fastapi.responses import Response, StreamingResponse
 
+from edge_hub.resident_models import GEMMA_MODEL
+
 SAFE_CHAT_KEYS = (
     'messages',
     'style',
@@ -19,9 +21,15 @@ SAFE_CHAT_KEYS = (
     'profile',
     'native_settings',
     'airi_system_prompt',
+)
+SAFE_COMPLETION_KEYS = (
+    'model',
+    'messages',
+    'stream',
     'temperature',
     'max_tokens',
 )
+DESKTOP_USER_AGENT = 'NeighbourDesktop/1.2'
 CLOUD_MODEL_ID = re.compile(r'^cloud-(?:live2d|vrm|rigby)-[a-f0-9]{64}$')
 PASSTHROUGH_HEADERS = frozenset({
     'content-type',
@@ -100,7 +108,10 @@ class HybridCloudUpstream:
             await self._client.aclose()
 
     def _origin_headers(self, token: str | None = None) -> dict[str, str]:
-        headers = {'Origin': self.origin}
+        headers = {
+            'Origin': self.origin,
+            'User-Agent': DESKTOP_USER_AGENT,
+        }
         if token:
             headers['Authorization'] = f'Bearer {token}'
         return headers
@@ -286,10 +297,42 @@ class HybridCloudUpstream:
         if not self.enabled or self.in_cooldown() or payload.get('_local_only'):
             return None
         forward = {key: payload[key] for key in SAFE_CHAT_KEYS if key in payload}
-        if 'messages' not in forward:
+        raw_msgs = forward.get('messages')
+        if not isinstance(raw_msgs, list):
             return None
+        filtered = [
+            {'role': item['role'], 'content': item['content']}
+            for item in raw_msgs
+            if isinstance(item, dict)
+            and item.get('role') in ('user', 'assistant')
+            and isinstance(item.get('content'), str)
+            and item.get('content')
+        ]
+        if not filtered:
+            return None
+        forward['messages'] = filtered
         is_stream = bool(forward.get('stream'))
         response = await self.resident_forward('POST', '/api/v1/resident/chat', json_body=forward, stream=is_stream)
+        if response is None or response.status_code != 200:
+            return None
+        return response
+
+    async def chat_completions(self, payload: dict[str, Any]) -> Response | None:
+        """Forward OpenAI-compatible resident completions to cloud /model/v1/chat/completions."""
+        if not self.enabled or self.in_cooldown() or payload.get('_local_only'):
+            return None
+        messages = payload.get('messages')
+        if not isinstance(messages, list) or not messages:
+            return None
+        forward = {key: payload[key] for key in SAFE_COMPLETION_KEYS if key in payload}
+        forward['model'] = GEMMA_MODEL
+        is_stream = bool(forward.get('stream'))
+        response = await self.resident_forward(
+            'POST',
+            '/api/v1/resident/model/v1/chat/completions',
+            json_body=forward,
+            stream=is_stream,
+        )
         if response is None or response.status_code != 200:
             return None
         return response

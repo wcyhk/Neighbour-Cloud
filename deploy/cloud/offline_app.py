@@ -844,6 +844,8 @@ def create_offline_platform(
 
         result = await run_in_threadpool(lambda: site_access.login(payload.password))
         result['cloud_synced'] = False
+        if isinstance(cloud_auth, dict) and cloud_auth.get('denied'):
+            result['cloud_auth_denied'] = True
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
     app.include_router(timing_router(resident_request=verified_resident_request, timings=app.state.browser_timings))
@@ -1028,14 +1030,14 @@ def create_offline_platform(
 
     async def offline_completion(payload, *, prompt, context='', client=None, model=GEMMA_MODEL):
         if hybrid.enabled:
-            upstream = await hybrid.chat(payload)
+            upstream = await hybrid.chat_completions(payload)
             if upstream is not None:
                 return upstream
         return _offline_chat_response(payload, faq, context=context)
 
     async def chat(payload):
         if hybrid.enabled:
-            upstream = await hybrid.chat(payload)
+            upstream = await hybrid.chat_completions(payload)
             if upstream is not None:
                 return upstream
         return _offline_chat_response(payload, faq, context=payload.get('_service_context', ''))
