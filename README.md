@@ -6,7 +6,13 @@
 
 鄰伴由 **FWFT 團隊**設計，是具備情境理解與情感回應能力的統籌與主控 AI 平台。我們把社區看成一個需要共同照顧的小生態圈：數字人聆聽居民，機械人提供現場線索，再由管理人員核實及跟進。
 
-**[開啟鄰伴平台](https://neighbour.wcy.hk/)**（短網址：[wcy.hk/neighbour](https://wcy.hk/neighbour/)） · [Windows 離線應急安裝版](https://github.com/wcyhk/Neighbour-Cloud/releases/latest) · [完整介紹](docs/neighbour-fwft-introduction-2026-11-05.md) · [文件導覽](docs/README.md)
+**[開啟鄰伴平台](https://neighbour.wcy.hk/)**（短網址：[wcy.hk/neighbour](https://wcy.hk/neighbour/)） · [介紹影片（YouTube）](https://youtu.be/1NFkU1qLyO8) · [Windows 離線應急安裝版](https://github.com/wcyhk/Neighbour-Cloud/releases/latest) · [完整介紹](docs/neighbour-fwft-introduction-2026-11-05.md) · [文件導覽](docs/README.md)
+
+## 平台介紹影片
+
+[![廣東話「先陪後問」AI 數字人＋巡邏機械人！「鄰伴」智慧社區平台｜東華三院馮黃鳳亭中學](https://img.youtube.com/vi/1NFkU1qLyO8/maxresdefault.jpg)](https://youtu.be/1NFkU1qLyO8)
+
+▶ 點擊封面觀看完整介紹影片：[廣東話「先陪後問」AI 數字人＋巡邏機械人！「鄰伴」智慧社區平台｜東華三院馮黃鳳亭中學](https://youtu.be/1NFkU1qLyO8)
 
 ## 可以幫到邊啲人？
 
